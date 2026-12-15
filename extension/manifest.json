@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Llevar a Urraca",
+  "version": "1.0",
+  "description": "Manda a Urraca el vídeo, la lista o el canal que estás viendo.",
+  "icons": { "128": "icon.png" },
+  "action": { "default_title": "Llevar a Urraca" },
+  "permissions": ["activeTab", "contextMenus"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["https://www.youtube.com/*"], "js": ["button.js"] }]
+}

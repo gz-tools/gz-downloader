@@ -5,13 +5,18 @@ Como la urraca, se lleva al nido lo que brilla: app de escritorio para Windows (
 
 **Descargar:** [última versión para Windows](https://github.com/gontzi/urraca/releases/latest). Urraca avisa cuando hay una nueva.
 
+**Privacidad:** Urraca no tiene servidor propio. Se conecta al sitio del vídeo, a GitHub para buscar versiones nuevas
+y, solo si activas «Quitar los patrocinios», a SponsorBlock.
+
 ## Cómo está hecha
 
 - `src-tauri/src/engine.rs`: llama a yt-dlp (argumentos, progreso, errores).
 - `src-tauri/src/queue.rs`: cola, pausa, reanudación y cancelación.
+- `src-tauri/src/follow.rs`: listas y canales que se siguen.
 - `src-tauri/src/lib.rs`: órdenes que usa la interfaz.
 - `src/`: interfaz en TypeScript, sin framework. Letra Gabarito (licencia OFL).
-- Lo descargado se recuerda en `%LOCALAPPDATA%\local.urraca.app\nido.json`.
+- `extension/`: botón «Llevar a Urraca» para Chrome, Edge y similares. Instalación en `LEEME.txt`.
+- Datos en `%LOCALAPPDATA%\\local.urraca.app`: `nido.json` (cola y descargas), `siguiendo.json` y `en-curso/`.
 
 ## Binarios necesarios
 

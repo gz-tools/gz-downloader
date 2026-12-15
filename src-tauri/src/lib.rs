@@ -1,16 +1,139 @@
 mod engine;
+mod follow;
 mod queue;
 
 use engine::{Item, Options, Probe, Tools};
+use follow::{FollowView, Follows};
 use queue::{Queue, View};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
 type Q<'a> = State<'a, Arc<Queue>>;
+type F<'a> = State<'a, Arc<Follows>>;
+
+/// Enlace recibido de fuera (urraca://...) que la interfaz aún no ha recogido.
+#[derive(Default)]
+struct Inbox(Mutex<Option<String>>);
+
+/// De "urraca://get?url=https%3A%2F%2F..." saca el enlace, solo si es una web.
+/// Cualquier página puede abrir urraca://, así que esto nunca descarga: solo busca.
+fn link_from(deep: &url::Url) -> Option<String> {
+    let link = deep.query_pairs().find(|(k, _)| k == "url")?.1.into_owned();
+    (deep.scheme() == "urraca" && engine::check_url(&link).is_ok()).then_some(link)
+}
+
+fn focus(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn receive(app: &AppHandle, urls: &[url::Url]) {
+    if let Some(link) = urls.iter().find_map(link_from) {
+        *app.state::<Inbox>().0.lock().unwrap() = Some(link);
+        let _ = app.emit("link", ());
+        focus(app);
+    }
+}
+
+#[tauri::command]
+fn take_link(inbox: State<Inbox>) -> Option<String> {
+    inbox.0.lock().unwrap().take()
+}
+
+/// El enlace que haya en el portapapeles; cualquier otro texto no sale de aquí.
+#[tauri::command]
+fn clipboard_link(app: AppHandle) -> Option<String> {
+    let text = app.clipboard().read_text().ok()?;
+    let text = text.trim();
+    (text.len() < 2000 && engine::check_url(text).is_ok()).then(|| text.to_string())
+}
+
+/// Aviso de Windows, solo si no estás mirando la ventana.
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) {
+    let looking = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+    if !looking {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+}
+
+/// Progreso en el icono de la barra de tareas.
+#[tauri::command]
+fn taskbar(app: AppHandle, state: String, progress: u64) {
+    let status = match state.as_str() {
+        "normal" => ProgressBarStatus::Normal,
+        "busy" => ProgressBarStatus::Indeterminate,
+        "paused" => ProgressBarStatus::Paused,
+        "error" => ProgressBarStatus::Error,
+        _ => ProgressBarStatus::None,
+    };
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_progress_bar(ProgressBarState { status: Some(status), progress: Some(progress.min(100)) });
+    }
+}
+
+#[tauri::command]
+fn follows(f: F) -> Vec<FollowView> {
+    f.views()
+}
+#[tauri::command]
+fn follow(f: F, url: String, title: String, items: Vec<Item>, options: Options, dir: PathBuf) -> Result<(), String> {
+    options.validate()?;
+    engine::check_url(&url)?;
+    if !dir.is_absolute() {
+        return Err("Elige una carpeta de destino.".into());
+    }
+    let dir = dir.join(engine::safe_folder(&title));
+    f.add(url, title, options, dir, items);
+    Ok(())
+}
+#[tauri::command]
+fn unfollow(f: F, id: u64) {
+    f.remove(id)
+}
+#[tauri::command]
+fn follow_auto(f: F, id: u64, auto: bool) {
+    f.set_auto(id, auto)
+}
+#[tauri::command]
+fn follow_fetch(f: F, id: u64) {
+    f.fetch(id)
+}
+#[tauri::command]
+async fn follow_check(f: F<'_>) -> Result<(), String> {
+    let f = f.inner().clone();
+    blocking(move || {
+        f.check();
+        Ok(())
+    })
+    .await
+}
+
+/// Da permiso a la interfaz para leer ese archivo y reproducirlo dentro de la app.
+#[tauri::command]
+fn play(app: AppHandle, q: Q, id: u64) -> Result<PathBuf, String> {
+    let f = q.file(id).filter(|f| f.is_file()).ok_or("El archivo ya no está ahí.")?;
+    app.asset_protocol_scope().allow_file(&f).map_err(|e| e.to_string())?;
+    Ok(f)
+}
+
+/// Abre la carpeta de la extensión, para cargarla en el navegador.
+#[tauri::command]
+fn extension_folder(app: AppHandle) -> Result<(), String> {
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("extension");
+    app.opener().open_path(dir.to_string_lossy().trim_start_matches(r"\\?\"), None::<&str>).map_err(|e| e.to_string())
+}
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     spawn_blocking(f).await.map_err(|e| e.to_string())?
@@ -148,11 +271,12 @@ pub fn run() {
     tauri::Builder::default()
         // Debe ir el primero: una segunda copia solo trae la ventana al frente.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            focus(app);
         }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(Inbox::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -164,15 +288,53 @@ pub fn run() {
             std::fs::create_dir_all(&data)?;
             tint_title_bar(app);
             let handle = app.handle().clone();
-            app.manage(Queue::new(Tools { bin: res.join("bin") }, data.join("en-curso"), data.join("nido.json"), move |v| {
+            let tools = Tools { bin: res.join("bin") };
+            let queue = Queue::new(tools.clone(), data.join("en-curso"), data.join("nido.json"), move |v| {
                 let _ = handle.emit("job", v);
-            }));
+            });
+            app.manage(queue.clone());
+
+            let handle = app.handle().clone();
+            let download = Box::new(move |items, options, dir| queue.add(items, options, dir));
+            let follows = Follows::new(data.join("siguiendo.json"), tools, download, move |v| {
+                let _ = handle.emit("follows", v);
+            });
+            app.manage(follows.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(15));
+                loop {
+                    follows.check();
+                    std::thread::sleep(Duration::from_secs(3600));
+                }
+            });
+
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                receive(app.handle(), &urls);
+            }
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |e| receive(&handle, &e.urls()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            probe, engine_version, update_engine, add, jobs, pause, resume, remove, clear_done, set_max, reveal, open, check_update, install_update,
+            probe, engine_version, update_engine, add, jobs, pause, resume, remove, clear_done, set_max, reveal, open, check_update, install_update, take_link,
+            clipboard_link, notify, taskbar, follows, follow, unfollow, follow_auto, follow_fetch, follow_check, play,
+            extension_folder,
             default_dir, pick_dir
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar la aplicación");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link_from;
+
+    #[test]
+    fn enlaces_de_fuera() {
+        let get = |s: &str| link_from(&s.parse().unwrap());
+        assert_eq!(get("urraca://get?url=https%3A%2F%2Fyoutu.be%2Fx%3Ft%3D1").as_deref(), Some("https://youtu.be/x?t=1"));
+        assert_eq!(get("urraca://get?url=file%3A%2F%2F%2Fc%3A%2Fx"), None);
+        assert_eq!(get("urraca://get?url=--exec"), None);
+        assert_eq!(get("https://x.com/?url=https%3A%2F%2Fy.com"), None);
+    }
 }

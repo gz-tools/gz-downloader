@@ -1,6 +1,7 @@
 //! Cola de descargas: cuántas van a la vez, pausa, reanudación y cancelación.
 
-use crate::engine::{Event, Item, KillHandle, Options, Tools};
+use crate::engine::{self, Event, Item, KillHandle, Options, Tools};
+use crate::follow::write_json;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,8 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub id: u64,
+    #[serde(default)]
+    pub url: String,
     pub title: String,
     pub thumbnail: Option<String>,
     pub label: String,
@@ -37,9 +40,19 @@ pub struct View {
     pub file: Option<PathBuf>,
 }
 
+/// Lo que se guarda en disco de cada descarga, terminada o no.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    #[serde(flatten)]
+    view: View,
+    #[serde(default)]
+    options: Options,
+    #[serde(default)]
+    dir: PathBuf,
+}
+
 struct Job {
     view: View,
-    url: String,
     options: Options,
     dir: PathBuf,
     /// Hay un hilo a cargo. Sigue a true un instante tras pausar, hasta que muere el proceso.
@@ -57,9 +70,17 @@ pub struct Queue {
     inner: Mutex<Inner>,
     pub tools: Tools,
     tmp: PathBuf,
-    /// Lo ya descargado, para volver a verlo al abrir la app.
+    /// La cola y lo ya descargado, para recuperarlos al abrir la app.
     nest: PathBuf,
     emit: Box<dyn Fn(&View) + Send + Sync>,
+}
+
+/// Tamaño de un archivo, o de todos los de una carpeta de capítulos.
+fn size(p: &std::path::Path) -> u64 {
+    match std::fs::read_dir(p) {
+        Ok(dir) => dir.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum(),
+        Err(_) => std::fs::metadata(p).map(|m| m.len()).unwrap_or(0),
+    }
 }
 
 fn live(s: Status) -> bool {
@@ -96,38 +117,59 @@ impl Meter {
 
 impl Queue {
     pub fn new(tools: Tools, tmp: PathBuf, nest: PathBuf, emit: impl Fn(&View) + Send + Sync + 'static) -> Arc<Self> {
-        // Restos de una sesión anterior (solo hay una instancia de la app).
-        let _ = std::fs::remove_dir_all(&tmp);
         let jobs: Vec<Job> = std::fs::read(&nest)
             .ok()
-            .and_then(|b| serde_json::from_slice::<Vec<View>>(&b).ok())
+            .and_then(|b| serde_json::from_slice::<Vec<Saved>>(&b).ok())
             .unwrap_or_default()
             .into_iter()
-            .filter(|v| v.file.as_ref().is_some_and(|f| f.is_file()))
-            .map(|view| Job {
-                view,
-                url: String::new(),
-                options: Options::default(),
-                dir: PathBuf::new(),
-                active: false,
-                kill: None,
+            .filter(|s| match s.view.status {
+                Status::Done => s.view.file.as_ref().is_some_and(|f| f.exists()),
+                Status::Cancelled => false,
+                _ => engine::check_url(&s.view.url).is_ok() && s.options.validate().is_ok(),
+            })
+            .map(|Saved { mut view, options, dir }| {
+                // Lo que estaba en marcha al cerrar vuelve a la cola y sigue donde iba.
+                if live(view.status) {
+                    view.status = Status::Queued;
+                }
+                Job { view, options, dir, active: false, kill: None }
             })
             .collect();
         let next_id = jobs.iter().map(|j| j.view.id).max().unwrap_or(0) + 1;
-        Arc::new(Self {
+        // Restos a medio bajar que ya no son de nadie (solo hay una instancia de la app).
+        for dir in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+            let id = dir.file_name().to_string_lossy().parse::<u64>().ok();
+            if !jobs.iter().any(|j| Some(j.view.id) == id && j.view.status != Status::Done) {
+                let _ = std::fs::remove_dir_all(dir.path());
+            }
+        }
+        let queue = Arc::new(Self {
             inner: Mutex::new(Inner { jobs, next_id, max: 3 }),
             nest,
             tools,
             tmp,
             emit: Box::new(emit),
-        })
+        });
+        queue.pump();
+        queue
     }
 
     fn save(&self, jobs: &[Job]) {
-        let done: Vec<&View> = jobs.iter().map(|j| &j.view).filter(|v| v.status == Status::Done).collect();
-        if let Ok(b) = serde_json::to_vec(&done[done.len().saturating_sub(200)..]) {
-            let _ = std::fs::write(&self.nest, b);
-        }
+        let done = jobs.iter().filter(|j| j.view.status == Status::Done).count();
+        let mut skip = done.saturating_sub(500);
+        let keep: Vec<Saved> = jobs
+            .iter()
+            .filter(|j| match j.view.status {
+                Status::Cancelled => false,
+                Status::Done if skip > 0 => {
+                    skip -= 1;
+                    false
+                }
+                _ => true,
+            })
+            .map(|j| Saved { view: j.view.clone(), options: j.options.clone(), dir: j.dir.clone() })
+            .collect();
+        write_json(&self.nest, &keep);
     }
 
     pub fn views(&self) -> Vec<View> {
@@ -158,6 +200,9 @@ impl Queue {
         if options.clip.is_some() {
             label += " · fragmento";
         }
+        if options.chapters {
+            label += " · capítulos";
+        }
         {
             let mut q = self.inner.lock().unwrap();
             for item in items {
@@ -165,6 +210,7 @@ impl Queue {
                 q.next_id += 1;
                 let view = View {
                     id,
+                    url: item.url,
                     title: item.title,
                     thumbnail: item.thumbnail,
                     label: label.clone(),
@@ -180,13 +226,13 @@ impl Queue {
                 (self.emit)(&view);
                 q.jobs.push(Job {
                     view,
-                    url: item.url,
                     options: options.clone(),
                     dir: dir.clone(),
                     active: false,
                     kill: None,
                 });
             }
+            self.save(&q.jobs);
         }
         self.pump();
     }
@@ -204,9 +250,10 @@ impl Queue {
         j.view.eta = None;
         j.kill = None;
         (self.emit)(&j.view);
-        if to == Status::Cancelled && !j.active {
+        let idle = !j.active;
+        self.save(&q.jobs);
+        if to == Status::Cancelled && idle {
             q.jobs.remove(i);
-            self.save(&q.jobs);
             let _ = std::fs::remove_dir_all(self.tmp.join(id.to_string()));
         }
     }
@@ -248,7 +295,7 @@ impl Queue {
             j.view.status = Status::Running;
             (self.emit)(&j.view);
             let (me, id) = (self.clone(), j.view.id);
-            let (url, options, dir) = (j.url.clone(), j.options.clone(), j.dir.clone());
+            let (url, options, dir) = (j.view.url.clone(), j.options.clone(), j.dir.clone());
             std::thread::spawn(move || me.run(id, url, options, dir));
         }
     }
@@ -326,7 +373,7 @@ impl Queue {
                     j.view.warning = warning;
                     j.view.status = Status::Done;
                     j.view.fraction = Some(1.0);
-                    j.view.bytes = std::fs::metadata(&f).ok().map(|m| m.len() as f64);
+                    j.view.bytes = Some(size(&f) as f64);
                     j.view.file = Some(f);
                 }
                 Err(e) => {
@@ -340,9 +387,7 @@ impl Queue {
         if status == Status::Cancelled {
             q.jobs.remove(i);
         }
-        if status == Status::Done {
-            self.save(&q.jobs);
-        }
+        self.save(&q.jobs);
         if matches!(status, Status::Cancelled | Status::Done) {
             let _ = std::fs::remove_dir_all(self.tmp.join(id.to_string()));
         }

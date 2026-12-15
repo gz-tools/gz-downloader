@@ -23,6 +23,7 @@
               <circle cx="306" cy="168" r="27" fill="#fff" />
               <circle id="pupil" cx="311" cy="168" r="14" fill="#13211d" />
               <path class="lid" d="M277 168a29 29 0 0 1 58 0Z" fill="#13211d" />
+              <path class="nap" d="M282 166q24 20 48 0" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" />
             </g>
           </svg>
           <h1 id="voice" aria-live="polite">¿Qué nos llevamos hoy?</h1>
@@ -32,6 +33,11 @@
             aria-label="Enlace del vídeo, lista o canal" placeholder="Pega aquí el enlace" />
           <button id="go">Buscar</button>
         </form>
+        <div id="copied" hidden>
+          <span>Has copiado <b id="copied-text"></b></span>
+          <button type="button" id="copied-go">Buscarlo</button>
+          <button type="button" class="quiet" id="copied-no">No</button>
+        </div>
         <p id="notice" role="alert" hidden></p>
         <p id="tip">Un vídeo, una lista o un canal entero. También vale pulsar Ctrl+V en cualquier momento.</p>
       </div>
@@ -71,9 +77,14 @@
             <div class="checks">
               <label class="check"><input type="checkbox" id="metadata" checked /> Guardar carátula, título y autor</label>
               <label class="check" id="clip-toggle"><input type="checkbox" id="clip" /> Llevarme solo un trozo</label>
+              <label class="check" id="chapters-toggle"><input type="checkbox" id="chapters" /> <span id="chapters-text"></span></label>
+              <label class="check" title="Consulta a SponsorBlock, una base de datos de la comunidad"><input type="checkbox" id="sponsor" /> Quitar los patrocinios</label>
+              <label class="check" id="normalize-toggle"><input type="checkbox" id="normalize" /> Igualar el volumen</label>
             </div>
             <div id="clip-fields" hidden>
               <div id="range">
+                <canvas id="film" aria-hidden="true"></canvas>
+                <canvas id="peek" width="320" height="180" aria-hidden="true" hidden></canvas>
                 <div class="track"><i id="span"></i></div>
                 <input type="range" id="from" min="0" step="1" aria-label="Inicio del trozo" />
                 <input type="range" id="to" min="0" step="1" aria-label="Fin del trozo" />
@@ -104,14 +115,38 @@
         <ul id="jobs"></ul>
       </section>
 
+      <section id="following" hidden>
+        <div class="head">
+          <h2>Siguiendo</h2>
+          <button type="button" class="quiet" id="check">Mirar ahora</button>
+        </div>
+        <ul id="follows"></ul>
+      </section>
+
       <section id="nest" hidden>
         <div class="head">
           <h2>En el nido</h2>
           <button type="button" class="quiet" id="clear" title="Los archivos no se borran">Vaciar la vista</button>
         </div>
+        <div class="sift formats">
+          <input id="nest-search" type="search" placeholder="Buscar en el nido" aria-label="Buscar en el nido" />
+          <fieldset aria-label="Tipo de archivo">
+            <label><input type="radio" name="kind" value="" checked /><span>Todo</span></label>
+            <label><input type="radio" name="kind" value="video" /><span>Vídeo</span></label>
+            <label><input type="radio" name="kind" value="audio" /><span>Audio</span></label>
+          </fieldset>
+        </div>
+        <p id="nest-empty" hidden>No hay nada así en el nido.</p>
         <ul id="tiles"></ul>
       </section>
     </main>
+
+    <aside id="dock" hidden aria-label="Reproductor">
+      <div id="dock-cover"></div>
+      <div id="dock-title"></div>
+      <audio id="audio" controls></audio>
+      <button type="button" class="quiet" id="dock-close">Cerrar</button>
+    </aside>
 
     <aside id="update" hidden>
       <span id="update-text"></span>
@@ -120,10 +155,23 @@
 
     <footer>
       <button type="button" class="quiet" id="dir" title="Cambiar carpeta de destino"></button>
-      <label>Descargas a la vez
+      <button type="button" class="quiet" id="settings-open">Ajustes</button>
+    </footer>
+
+    <dialog id="settings" aria-labelledby="settings-title">
+      <div class="head"><h2 id="settings-title">Ajustes</h2><button type="button" class="quiet" id="settings-close">Cerrar</button></div>
+      <label class="set"><span><b>Descargas a la vez</b>Las demás esperan su turno.</span>
         <select id="max"><option>1</option><option>2</option><option selected>3</option><option>5</option><option>8</option></select>
       </label>
-      <button type="button" class="quiet" id="engine" title="Actualiza yt-dlp. Hazlo si YouTube deja de funcionar.">Actualizar motor</button>
-    </footer>
+      <label class="set"><span><b>Avisarme al terminar</b>Con una notificación de Windows, si estás en otra cosa.</span><input type="checkbox" id="notify" /></label>
+      <label class="set"><span><b>Ofrecer los enlaces que copie</b>Al volver a Urraca, mira si lo último copiado es un enlace. No sale de tu ordenador.</span><input type="checkbox" id="clipboard" /></label>
+      <div class="set"><span><b>Botón para el navegador</b>Manda a Urraca lo que estés viendo. Abre la carpeta y sigue el archivo LEEME.</span><button type="button" id="extension">Abrir carpeta</button></div>
+      <div class="set"><span><b>Motor de descargas</b>Actualízalo si YouTube deja de funcionar.</span><button type="button" id="engine">Actualizar motor</button></div>
+    </dialog>
+
+    <dialog id="cinema" aria-labelledby="cinema-title">
+      <div class="head"><h2 id="cinema-title"></h2><button type="button" class="quiet" id="cinema-close">Cerrar</button></div>
+      <video id="video" controls></video>
+    </dialog>
   </body>
 </html>

@@ -23,7 +23,7 @@
 [hidden] { display: none !important; }
 body {
   margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); user-select: none;
-  display: grid; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  display: grid; grid-template: auto minmax(0, 1fr) auto auto auto / minmax(0, 1fr);
 }
 ul { list-style: none; margin: 0; padding: 0; }
 p, h1, h2 { margin: 0; }
@@ -63,7 +63,7 @@ header :focus-visible { outline-color: var(--ink); }
 #notice { margin-top: 12px; font-weight: 600; background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; user-select: text; }
 #tip { display: none; }
 
-.rest { grid-template-rows: minmax(0, 1fr) 0 auto auto; }
+.rest { grid-template-rows: minmax(0, 1fr) 0 auto auto auto; }
 .rest main { visibility: hidden; }
 .rest header { padding-bottom: 7vh; }
 .rest .stage { max-width: 860px; }
@@ -176,9 +176,8 @@ legend, .field > span { color: var(--muted); font-size: 15px; padding: 0; margin
 #tiles .actions button { padding-inline: 10px; color: var(--muted); }
 
 footer { display: flex; align-items: center; gap: 12px; padding: 8px calc(var(--pad) - 14px); background: var(--ink); color: #d9ebe4; font-size: 15px; }
-footer label { margin-left: auto; white-space: nowrap; }
-footer select, footer button:hover:not(:disabled) { background: #2a4038; }
-footer select { min-height: 34px; padding: 4px 8px; margin-left: 6px; color-scheme: dark; }
+#settings-open { margin-left: auto; }
+footer button:hover:not(:disabled) { background: #2a4038; }
 footer :focus-visible { outline-color: var(--leaf); }
 #dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
@@ -187,9 +186,6 @@ footer :focus-visible { outline-color: var(--leaf); }
   .sheet #summary { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: center; }
   #summary .title { margin: 0; font-size: 19px; }
   #jobs li { grid-template-columns: 130px minmax(0, 1fr) auto; gap: 14px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
 main { scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
@@ -205,3 +201,73 @@ footer { background: #0b1512; }
 #update button { background: #fff; color: var(--ink); }
 #update button:hover:not(:disabled) { background: #dfe9fb; }
 #update :focus-visible { outline-color: #fff; }
+
+/* ---------- Detalles de la ficha y las listas ---------- */
+.have { margin-top: 8px; font-weight: 600; color: var(--mark); }
+.follow { margin-top: 12px; }
+.got { position: absolute; inset: auto 0 0; padding: 5px 8px; font-size: 14px; font-weight: 600; line-height: 1.2; background: var(--ink); color: #fff; }
+.cover:has(.got) time { display: none; }
+.check:has(input:disabled) { opacity: 0.5; }
+
+#copied { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 6px 6px 6px 16px; background: var(--leaf-deep); border-radius: 12px; }
+#copied span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#copied-go { background: var(--ink); color: #fff; }
+#copied-go:hover:not(:disabled) { background: #28423a; }
+#copied-no:hover:not(:disabled) { background: var(--leaf); }
+.dropping #search { outline: 4px dashed var(--ink); outline-offset: 4px; }
+
+/* Recorte con fotogramas: lo que queda fuera del trozo se oscurece */
+#film { display: none; }
+#range.filmed { height: 64px; }
+.filmed #film { display: block; position: absolute; inset: 4px 0; width: 100%; height: 56px; border-radius: 8px; background: var(--soft); }
+.filmed .track { inset: 4px 0; background: none; border-radius: 8px; }
+.filmed .track i { background: none; box-shadow: 0 0 0 2000px rgb(19 33 29 / 0.72); border-block: 3px solid var(--mark); }
+#range.filmed input::-webkit-slider-thumb { height: 64px; }
+#peek { position: absolute; bottom: calc(100% + 6px); width: 160px; height: 90px; border-radius: 8px; z-index: 2; pointer-events: none; background: var(--ink); }
+
+#follows { margin-top: 14px; display: grid; gap: 12px; }
+#follows li { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 18px; align-items: center; background: var(--raised); border-radius: 16px; padding: 12px 20px 12px 12px; }
+#follows .name { margin: 0; font-size: 18px; }
+#follows .check { font-size: 15px; min-height: 30px; }
+
+.sift { margin-top: 12px; align-items: center; }
+.sift span { padding-block: 8px; min-height: 40px; font-size: 16px; }
+#nest-search { flex: 1 1 220px; max-width: 320px; }
+#nest-search, #filter { position: static; opacity: 1; width: auto; height: auto; }
+#nest-empty { margin-top: 20px; color: var(--muted); }
+
+/* ---------- Reproductor y ajustes ---------- */
+#dock { display: flex; align-items: center; gap: 14px; padding: 10px var(--pad); background: var(--raised); }
+#dock-cover { width: 92px; flex: none; }
+#dock-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dock audio { width: min(440px, 46vw); height: 42px; }
+
+dialog { border: 0; border-radius: 18px; padding: 22px 26px 26px; background: var(--bg); color: var(--text); width: min(600px, calc(100vw - 48px)); transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out); }
+dialog::backdrop { background: rgb(11 21 18 / 0.7); }
+@starting-style { dialog[open] { opacity: 0; transform: scale(0.97); } }
+.set { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; }
+.set span { color: var(--muted); }
+.set b { display: block; color: var(--text); font-size: 17px; }
+#cinema { width: min(1100px, calc(100vw - 48px)); background: #0b1512; color: #eef7f3; color-scheme: dark; }
+#cinema .head { gap: 16px; margin-bottom: 14px; }
+#cinema h2 { font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cinema video { display: block; width: 100%; max-height: calc(100vh - 190px); border-radius: 10px; background: #000; }
+
+/* ---------- El vuelo y los humores de la urraca ---------- */
+.flight { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; will-change: transform; }
+.flight img { position: absolute; width: 150px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; }
+.flight svg { position: absolute; width: 112px; left: 18px; top: -84px; overflow: visible; animation: flap 170ms ease-in-out infinite alternate; }
+.flight svg.left { scale: -1 1; }
+@keyframes flap { from { transform: rotate(-9deg) translateY(4px); } to { transform: rotate(7deg) translateY(-5px); } }
+
+.asleep .lid { animation: none; transform: scaleY(2); }
+.nap { opacity: 0; }
+.asleep .nap { opacity: 1; }
+.asleep .bird { animation: breathe 2.6s ease-in-out infinite alternate; }
+@keyframes breathe { from { transform: scaleY(1); } to { transform: scaleY(0.965); } }
+.nervous .bird { animation: shiver 110ms linear infinite alternate; }
+@keyframes shiver { from { transform: translateX(-5px) rotate(-2deg); } to { transform: translateX(5px) rotate(2deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

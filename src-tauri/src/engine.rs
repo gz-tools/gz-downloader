@@ -22,7 +22,7 @@ pub struct Tools {
     pub bin: PathBuf,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
     pub start: f64,
@@ -30,8 +30,8 @@ pub struct Clip {
     pub exact: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Options {
     /// mp4, mkv, mp3, m4a, opus, ogg
     pub format: String,
@@ -43,11 +43,33 @@ pub struct Options {
     /// Idiomas de subtítulos: "es", "en"
     pub subs: Vec<String>,
     pub clip: Option<Clip>,
+    /// Un archivo por capítulo, en su propia carpeta.
+    pub chapters: bool,
+    /// Quitar los patrocinios que marca la comunidad de SponsorBlock.
+    pub sponsor: bool,
+    /// Igualar el volumen (solo MP3 y OGG, que ya se recodifican).
+    pub normalize: bool,
+}
+
+/// Láminas de miniaturas que YouTube usa en su barra de progreso.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Storyboard {
+    pub sheets: Vec<String>,
+    pub rows: u64,
+    pub columns: u64,
+    pub width: u64,
+    pub height: u64,
+    pub fps: f64,
 }
 
 impl Options {
     pub fn is_video(&self) -> bool {
         matches!(self.format.as_str(), "mp4" | "mkv")
+    }
+
+    fn splits(&self) -> bool {
+        self.chapters && self.clip.is_none()
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -88,6 +110,8 @@ pub struct Probe {
     pub items: Vec<Item>,
     /// El enlace era de un vídeo que además está dentro de una lista.
     pub list_url: Option<String>,
+    pub chapters: usize,
+    pub storyboard: Option<Storyboard>,
 }
 
 pub enum Event {
@@ -178,7 +202,7 @@ impl Tools {
             if items.is_empty() {
                 return Err("La lista está vacía o es privada.".into());
             }
-            return Ok(Probe { is_list: true, title, heights: vec![], items, list_url: None });
+            return Ok(Probe { is_list: true, title, heights: vec![], items, list_url: None, chapters: 0, storyboard: None });
         }
         if v["is_live"] == true || v["live_status"] == "is_upcoming" {
             return Err("Es un directo o un estreno. Podrás descargarlo cuando termine.".into());
@@ -198,7 +222,8 @@ impl Tools {
             .map(|l| format!("https://www.youtube.com/playlist?list={l}"));
         let mut item = to_item(&v);
         item.url = v["webpage_url"].as_str().unwrap_or(url).to_string();
-        Ok(Probe { is_list: false, title, heights, items: vec![item], list_url })
+        let chapters = v["chapters"].as_array().map_or(0, Vec::len);
+        Ok(Probe { is_list: false, title, heights, items: vec![item], list_url, chapters, storyboard: storyboard(&v) })
     }
 
     fn args(&self, o: &Options, tmp: &Path) -> Vec<OsString> {
@@ -238,11 +263,27 @@ impl Tools {
             }
         }
         if o.metadata {
-            add(&["--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"]);
-            if !o.is_video() {
+            add(&["--embed-metadata"]);
+            // ffmpeg no sabe copiar la carátula al partir un OGG u OPUS en capítulos.
+            let cover = !(o.splits() && matches!(o.format.as_str(), "ogg" | "opus"));
+            if cover {
+                add(&["--embed-thumbnail", "--convert-thumbnails", "jpg"]);
+            }
+            if cover && !o.is_video() {
                 // Carátula cuadrada, como la esperan los reproductores de música.
                 add(&["--ppa", r#"ThumbnailsConvertor+ffmpeg_o:-vf "crop=w='min(iw,ih)':h='min(iw,ih)'""#]);
             }
+        }
+        if o.normalize && matches!(o.format.as_str(), "mp3" | "ogg") {
+            add(&["--ppa", "ExtractAudio+ffmpeg_o:-af loudnorm=I=-14:TP=-1.5:LRA=11 -ar 48000"]);
+            tag.push_str(" volumen igualado");
+        }
+        if o.sponsor && o.clip.is_none() {
+            add(&["--sponsorblock-remove", "sponsor"]);
+            tag.push_str(" sin patrocinios");
+        }
+        if o.splits() {
+            add(&["--split-chapters", "-o", "chapter:capitulos/%(section_number)02d %(section_title).120B.%(ext)s"]);
         }
         if o.is_video() && !o.subs.is_empty() {
             let langs: Vec<&str> =
@@ -264,6 +305,33 @@ impl Tools {
         a.push("-P".into());
         a.push(tmp.into());
         a
+    }
+
+    /// Cada capítulo como pista de un disco: su título, su número y el vídeo como álbum.
+    /// Si algo falla, el archivo se queda como estaba.
+    fn tag_parts(&self, parts: &Path, whole: &Path) {
+        let album = whole.file_stem().unwrap_or_default().to_string_lossy();
+        let album = album.rsplit_once(" [").map_or(&*album, |(a, _)| a);
+        let album = album.trim_end_matches(" sin patrocinios").trim_end_matches(" volumen igualado");
+        for f in std::fs::read_dir(parts).into_iter().flatten().flatten().map(|e| e.path()) {
+            let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let (Some((track, title)), Some(ext)) = (name.split_once(' '), f.extension()) else { continue };
+            let out = parts.with_file_name("pista").with_extension(ext);
+            let mut c = Command::new(self.bin.join("ffmpeg.exe"));
+            c.args(["-v", "error", "-y", "-i"]).arg(&f).args(["-map", "0", "-map", "-0:d?", "-c", "copy"]);
+            for (k, v) in [("title", title), ("track", track.trim_start_matches('0')), ("album", album)] {
+                // OGG y OPUS guardan las etiquetas en la pista de audio; el resto, en el archivo.
+                for scope in ["-metadata", "-metadata:s:a:0"] {
+                    if scope == "-metadata" || matches!(ext.to_str(), Some("ogg" | "opus")) {
+                        c.arg(scope).arg(format!("{k}={v}"));
+                    }
+                }
+            }
+            let ok = c.arg(&out).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).status();
+            if ok.is_ok_and(|s| s.success()) {
+                let _ = std::fs::rename(&out, &f);
+            }
+        }
     }
 
     /// Avisa si algún idioma pedido no ha acabado dentro del archivo.
@@ -350,7 +418,18 @@ impl Tools {
         match file {
             Some(f) if f.is_file() && (ok || !o.subs.is_empty()) => {
                 let warning = self.missing_subs(&f, o);
-                deliver(&f, dir).map(|f| (f, warning)).map_err(|e| format!("No se pudo guardar en la carpeta de destino: {e}"))
+                let parts = tmp.join("capitulos");
+                let (moved, warning) = match parts.is_dir() && o.splits() {
+                    true => {
+                        if o.metadata {
+                            self.tag_parts(&parts, &f);
+                        }
+                        (deliver_parts(&parts, &f, dir), warning)
+                    }
+                    false if o.splits() => (deliver(&f, dir), Some("no tenía capítulos: va entero".into())),
+                    false => (deliver(&f, dir), warning),
+                };
+                moved.map(|f| (f, warning)).map_err(|e| format!("No se pudo guardar en la carpeta de destino: {e}"))
             }
             _ => Err(explain(&errors)),
         }
@@ -383,6 +462,26 @@ fn deliver(file: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     Ok(target)
 }
 
+/// Lleva los capítulos a una carpeta nueva con el nombre del vídeo.
+fn deliver_parts(parts: &Path, whole: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    use std::fs;
+    fs::create_dir_all(dir)?;
+    let stem = safe_folder(&whole.file_stem().unwrap_or_default().to_string_lossy());
+    let mut n = 1;
+    let target = loop {
+        let p = dir.join(if n == 1 { stem.clone() } else { format!("{stem} ({n})") });
+        match fs::create_dir(&p) {
+            Ok(()) => break p,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    for f in fs::read_dir(parts)? {
+        deliver(&f?.path(), &target)?;
+    }
+    Ok(target)
+}
+
 fn parse_progress(p: &str, video_job: bool) -> Event {
     let f: Vec<&str> = p.split('|').collect();
     let num = |i: usize| f.get(i).and_then(|s| s.parse::<f64>().ok());
@@ -411,6 +510,26 @@ fn collect(v: &Value, out: &mut Vec<Item>) {
             }
         }
     }
+}
+
+fn storyboard(v: &Value) -> Option<Storyboard> {
+    let formats = v["formats"].as_array()?.iter().filter(|f| f["ext"] == "mhtml");
+    // La más nítida: con 10 o 12 fotogramas bastan unas pocas láminas.
+    let f = formats.max_by_key(|f| f["width"].as_u64())?;
+    let sheets: Vec<String> = f["fragments"]
+        .as_array()?
+        .iter()
+        .filter_map(|s| s["url"].as_str().filter(|u| u.starts_with("https://")).map(str::to_string))
+        .collect();
+    let n = |k: &str| f[k].as_u64().filter(|n| *n > 0);
+    (!sheets.is_empty()).then_some(Storyboard {
+        sheets,
+        rows: n("rows")?,
+        columns: n("columns")?,
+        width: n("width")?,
+        height: n("height")?,
+        fps: f["fps"].as_f64().filter(|x| *x > 0.0)?,
+    })
 }
 
 fn to_item(v: &Value) -> Item {

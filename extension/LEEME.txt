@@ -1,0 +1,9 @@
+EXTENSIÓN "LLEVAR A URRACA" (Chrome, Edge, Brave, Opera...)
+
+1. Abre chrome://extensions (en Edge, edge://extensions).
+2. Activa "Modo de desarrollador".
+3. Pulsa "Cargar descomprimida" y elige esta carpeta.
+
+En YouTube verás un botón amarillo "Llevar a Urraca". En otras webs, usa el icono de
+la extensión o el botón derecho sobre un enlace. La primera vez el navegador pregunta
+si puede abrir Urraca: acepta.

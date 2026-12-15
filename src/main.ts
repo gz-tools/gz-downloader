@@ -1,59 +1,16 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { $, clock, cover, el, seconds, size } from "./dom";
+import { peek, strip, type Storyboard } from "./filmstrip";
+import { carry, naps } from "./flight";
 
 type Item = { url: string; title: string; channel?: string; duration?: number; thumbnail?: string };
-type Probe = { isList: boolean; title: string; heights: number[]; items: Item[]; listUrl?: string };
+type Probe = { isList: boolean; title: string; heights: number[]; items: Item[]; listUrl?: string; chapters: number; storyboard?: Storyboard };
 type Status = "queued" | "running" | "processing" | "paused" | "done" | "error" | "cancelled";
 type Job = {
-  id: number; title: string; thumbnail?: string; label: string; status: Status;
+  id: number; url: string; file?: string; title: string; thumbnail?: string; label: string; status: Status;
   fraction?: number; bytes?: number; speed?: number; eta?: number; error?: string; warning?: string;
 };
-
-const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  return e;
-}
-
-/** Portada en dos capas: gris debajo y color encima, que se descubre al descargar. */
-function cover(src?: string, layers = ["colour"]) {
-  const box = el("div", "cover");
-  for (const cls of layers) {
-    if (!src) break;
-    const img = el("img", cls);
-    img.alt = "";
-    img.loading = "lazy";
-    img.onerror = () => img.remove();
-    img.src = src;
-    box.append(img);
-  }
-  return box;
-}
-
-function clock(s?: number | null) {
-  if (s == null) return "";
-  s = Math.round(s);
-  const p = (n: number) => String(n).padStart(2, "0");
-  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
-  return h ? `${h}:${p(m)}:${p(s % 60)}` : `${m}:${p(s % 60)}`;
-}
-
-function size(b?: number | null) {
-  if (b == null) return "";
-  const n = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
-  return b >= 1e9 ? `${n.format(b / 1e9)} GB` : b >= 1e6 ? `${n.format(b / 1e6)} MB` : `${n.format(b / 1e3)} kB`;
-}
-
-/** "83", "1:23" o "1:02:03" a segundos. Vacío = null; inválido = NaN. */
-function seconds(text: string): number | null {
-  const t = text.trim().replace(",", ".");
-  if (!t) return null;
-  if (!/^(\d+:){0,2}\d+(\.\d+)?$/.test(t)) return NaN;
-  return t.split(":").reduce((a, x) => a * 60 + Number(x), 0);
-}
 
 function notice(text = "") {
   const n = $("notice");
@@ -72,6 +29,8 @@ function save(key: string, value: unknown) {
 // ---------- Búsqueda ----------
 
 let current: Probe | null = null;
+/** Enlace de la lista que se está viendo, para poder seguirla. */
+let source = "";
 let boxes: HTMLInputElement[] = [];
 let turn = 0;
 let searching = false;
@@ -87,7 +46,10 @@ async function search(url: string) {
   refresh();
   try {
     const probe = await invoke<Probe>("probe", { url });
-    if (mine === turn) show(probe);
+    if (mine === turn) {
+      source = probe.isList ? url : "";
+      show(probe);
+    }
   } catch (e) {
     if (mine === turn) notice(String(e));
   } finally {
@@ -98,14 +60,81 @@ async function search(url: string) {
   }
 }
 
+/** Varios enlaces de golpe: se juntan en una sola lista para elegir. */
+async function searchMany(urls: string[]) {
+  const mine = ++turn;
+  notice();
+  $("panel").hidden = true;
+  $("url").value = "";
+  $<HTMLButtonElement>("go").disabled = searching = true;
+  refresh();
+  const todo = urls.slice(0, 100).map((url, i) => ({ url, i }));
+  const slots: Item[][] = [], failed: string[] = [];
+  await Promise.all([1, 2, 3].map(async () => {
+    for (let t = todo.shift(); t && mine === turn; t = todo.shift()) {
+      try {
+        slots[t.i] = (await invoke<Probe>("probe", { url: t.url })).items;
+      } catch {
+        failed.push(t.url);
+      }
+    }
+  }));
+  if (mine !== turn) return;
+  const items = slots.flat().filter(Boolean);
+  $<HTMLButtonElement>("go").disabled = searching = false;
+  source = "";
+  if (items.length) show({ isList: true, title: "", heights: [], items, chapters: 0 });
+  refresh();
+  if (failed.length) notice(failed.length === 1 ? `No he podido con este: ${failed[0]}` : `No he podido con ${failed.length} de los enlaces.`);
+}
+
+/** Uno o varios enlaces dentro de un texto pegado o soltado. */
+function take(text: string) {
+  const urls = [...new Set(text.match(/https?:\/\/[^\s<>"']+/gi) ?? [])];
+  if (urls.length === 1) search(urls[0]);
+  else if (urls.length) searchMany(urls);
+  return urls.length > 0;
+}
+
+// ---------- Lo que ya está en el nido ----------
+
+/** Mismo vídeo aunque el enlace cambie (youtu.be, shorts, parámetros de más). */
+function key(url: string) {
+  return /(?:[?&]v=|youtu\.be\/|\/shorts\/|\/live\/)([\w-]{11})/.exec(url)?.[1] ?? url;
+}
+
+/** Qué se ha traído ya o está de camino: vídeo -> formatos. */
+function owned() {
+  const map = new Map<string, Set<string>>();
+  for (const j of jobs.values()) {
+    if (j.label.includes("fragmento") || j.status === "error") continue;
+    // Las versiones antiguas no guardaban el enlace, pero el id va en el nombre del archivo.
+    const k = j.url ? key(j.url) : /\[([\w-]{11})\](?: \(\d+\))?\.\w+$/.exec(j.file ?? "")?.[1];
+    if (k) map.set(k, (map.get(k) ?? new Set()).add(j.label.split(" ")[0]));
+  }
+  return map;
+}
+
 function show(p: Probe) {
+  const have = owned();
   current = p;
   const first = p.items[0];
   const info = el("div", "info");
-  info.append(el("div", "title", p.title));
+  info.append(el("div", "title", p.title || `${p.items.length} vídeos de varios enlaces`));
   info.append(el("div", "meta", p.isList
     ? `${p.items.length} vídeos`
     : [first.channel, clock(first.duration)].filter(Boolean).join(" · ")));
+  const mine = p.isList ? undefined : have.get(key(first.url));
+  if (mine) info.append(el("div", "have", `Ya lo tienes en ${[...mine].join(" y ")}`));
+  if (p.isList && source) {
+    const on = following.some((f) => f.url === source);
+    const b = el("button", "follow", on ? "Ya la sigues" : "Seguir");
+    b.type = "button";
+    b.disabled = on;
+    b.title = "Urraca la revisa cada hora y te avisa de lo nuevo";
+    b.onclick = () => follow(b);
+    info.append(b);
+  }
   if (p.listUrl) {
     const b = el("button", "link", "Este vídeo está en una lista. Ver la lista completa");
     b.type = "button";
@@ -121,11 +150,13 @@ function show(p: Probe) {
     $("entries").replaceChildren(...p.items.map((it) => {
       const li = el("li"), label = el("label"), box = el("input");
       box.type = "checkbox";
-      box.checked = true;
+      const got = have.get(key(it.url));
+      box.checked = !got;
       box.onchange = count;
       boxes.push(box);
       const pic = cover(it.thumbnail);
       if (it.duration) pic.append(el("time", "", clock(it.duration)));
+      if (got) pic.append(el("div", "got", "Ya en el nido"));
       label.append(box, pic, el("div", "name", it.title));
       label.title = it.title;
       li.append(label);
@@ -137,12 +168,16 @@ function show(p: Probe) {
   $("clip").checked = false;
   $("start").value = $("end").value = "";
   $("clip-toggle").hidden = p.isList;
+  $("chapters").checked = false;
+  $("chapters-toggle").hidden = p.chapters < 2;
+  $("chapters-text").textContent = `Separar en ${p.chapters} capítulos`;
   const len = Math.floor(first.duration ?? 0);
   $("range").hidden = !len;
   $("from").max = $("to").max = String(len);
   syncRange();
   refreshOptions();
   count();
+  $("clip-fields").hidden = true;
   $("panel").hidden = false;
   document.querySelector("main")!.scrollTop = 0;
 }
@@ -187,7 +222,13 @@ function refreshOptions() {
   // M4A y OPUS se guardan tal como los da YouTube: no hay calidad que elegir.
   $("quality-field").hidden = f === "m4a" || f === "opus";
   $("subs-field").hidden = !video;
-  $("clip-fields").hidden = !$("clip").checked;
+  const clip = $("clip").checked;
+  if ($("clip-fields").hidden === clip) {
+    $("clip-fields").hidden = !clip;
+    if (clip) strip(current?.storyboard, current?.items[0].duration ?? 0);
+  }
+  $("chapters").disabled = $("sponsor").disabled = clip;
+  $("normalize-toggle").hidden = f !== "mp3" && f !== "ogg";
   const high = !q.value || Number(q.value) > 1080;
   $("hint").textContent = {
     mp4: high ? "Más de 1080p: algunos televisores y editores antiguos no lo abren." : "Se abre en cualquier sitio.",
@@ -218,12 +259,32 @@ function drag(e: Event) {
   $("start").value = clock(a);
   $("end").value = b >= max ? "" : clock(b);
   syncRange();
+  const t = e.target === $("from") ? a : b;
+  peek(Math.min(t, max - 1), t / max);
+}
+
+type Clip = { start: number; end: number | null; exact: boolean };
+
+function options(clip: Clip | null = null) {
+  const q = $("quality-field").hidden ? "" : $<HTMLSelectElement>("quality").value;
+  const subs = $<HTMLSelectElement>("subs").value;
+  return {
+    format: format(),
+    height: isVideo() && q ? Number(q) : null,
+    bitrate: !isVideo() && q ? Number(q) : null,
+    metadata: $("metadata").checked,
+    subs: isVideo() && subs ? subs.split(",") : [],
+    clip,
+    chapters: !clip && !$("chapters-toggle").hidden && $("chapters").checked,
+    sponsor: !clip && $("sponsor").checked,
+    normalize: !$("normalize-toggle").hidden && $("normalize").checked,
+  };
 }
 
 async function download() {
   if (!current) return;
   const items = current.isList ? current.items.filter((_, i) => boxes[i].checked) : current.items;
-  let clip = null;
+  let clip: Clip | null = null;
   if (!current.isList && $("clip").checked) {
     const start = seconds($("start").value) ?? 0, end = seconds($("end").value);
     const len = current.items[0].duration;
@@ -232,18 +293,8 @@ async function download() {
     if (len && start >= len) return notice(`El vídeo solo dura ${clock(len)}.`);
     clip = { start, end, exact: $("exact").checked };
   }
-  const q = $("quality-field").hidden ? "" : $<HTMLSelectElement>("quality").value;
-  const subs = $<HTMLSelectElement>("subs").value;
-  const options = {
-    format: format(),
-    height: isVideo() && q ? Number(q) : null,
-    bitrate: !isVideo() && q ? Number(q) : null,
-    metadata: $("metadata").checked,
-    subs: isVideo() && subs ? subs.split(",") : [],
-    clip,
-  };
   try {
-    await invoke("add", { items, options, dir: prefs.dir, folder: current.isList ? current.title : null });
+    await invoke("add", { items, options: options(clip), dir: prefs.dir, folder: (current.isList && current.title) || null });
     notice();
     $("panel").hidden = true;
     $("url").value = "";
@@ -283,30 +334,188 @@ function action(j: Job, text: string, cmd: string, cls = "") {
 
 /** Una descarga terminada: su portada en el nido. */
 function tile(j: Job) {
-  const li = el("li"), open = el("button", "open"), pic = cover(j.thumbnail), play = el("div", "play"), actions = el("div", "actions");
+  const li = el("li"), open = el("button", "open"), pic = cover(j.thumbnail), glyph = el("div", "play"), actions = el("div", "actions");
   li.dataset.id = String(j.id);
-  play.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M30 22v56l48-28Z" fill="#ffc83d" stroke="#ffc83d" stroke-width="12" stroke-linejoin="round"/></svg>';
-  pic.append(play);
+  li.dataset.kind = isAudio(j) ? "audio" : "video";
+  glyph.innerHTML = '<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M30 22v56l48-28Z" fill="#ffc83d" stroke="#ffc83d" stroke-width="12" stroke-linejoin="round"/></svg>';
+  pic.append(glyph);
   open.type = "button";
   open.title = j.title;
-  open.setAttribute("aria-label", `Abrir: ${j.title}`);
-  open.onclick = () => invoke("open", { id: j.id }).catch((e) => notice(String(e)));
+  open.setAttribute("aria-label", `Reproducir: ${j.title}`);
+  open.onclick = () => play(j);
   open.append(pic, el("div", "name", j.title));
   actions.append(action(j, "Ver carpeta", "reveal", "quiet"), action(j, "Quitar", "remove", "quiet"));
   li.append(open, el("div", "status", `${j.label} · ${describe(j)}`), actions);
   $("tiles").prepend(li);
+  sift();
+  return pic;
+}
+
+function isAudio(j: Job) {
+  return /^(MP3|M4A|OGG|OPUS)/.test(j.label);
+}
+
+/** Aplica la búsqueda y el filtro del nido. */
+function sift() {
+  const t = $("nest-search").value.trim().toLowerCase();
+  const kind = document.querySelector<HTMLInputElement>("[name=kind]:checked")!.value;
+  let n = 0;
+  for (const li of document.querySelectorAll<HTMLElement>("#tiles > li")) {
+    const name = jobs.get(Number(li.dataset.id))?.title.toLowerCase() ?? "";
+    li.hidden = !((!kind || li.dataset.kind === kind) && name.includes(t));
+    if (!li.hidden) n++;
+  }
+  $("nest-empty").hidden = n > 0;
+}
+
+async function play(j: Job) {
+  stop();
+  // Una carpeta de capítulos se abre en el explorador.
+  if (j.label.includes("capítulos") && !/\.\w{3,4}$/.test(j.file ?? "")) return external(j);
+  try {
+    const src = convertFileSrc(await invoke<string>("play", { id: j.id }));
+    const media = $<HTMLMediaElement & HTMLElement>(isAudio(j) ? "audio" : "video");
+    // Si el motor web no sabe leer el formato, que lo abra el programa de siempre.
+    media.onerror = () => {
+      if (!media.getAttribute("src")) return;
+      stop();
+      external(j);
+    };
+    media.src = src;
+    if (isAudio(j)) {
+      $("dock-title").textContent = j.title;
+      $("dock-cover").replaceChildren(cover(j.thumbnail));
+      $("dock").hidden = false;
+    } else {
+      $("cinema-title").textContent = j.title;
+      $<HTMLDialogElement>("cinema").showModal();
+    }
+    await media.play().catch(() => {});
+  } catch (e) {
+    notice(String(e));
+  }
+}
+
+function external(j: Job) {
+  invoke("open", { id: j.id }).catch((e) => notice(String(e)));
+}
+
+function stop() {
+  for (const id of ["audio", "video"]) {
+    const m = $<HTMLMediaElement>(id);
+    m.pause();
+    m.removeAttribute("src");
+    m.load();
+  }
+  $("dock").hidden = true;
+  $<HTMLDialogElement>("cinema").close();
+}
+
+// ---------- Listas que se siguen ----------
+
+type Follow = { id: number; url: string; title: string; thumbnail?: string; auto: boolean; fresh: number; error?: string };
+let following: Follow[] = [];
+
+async function follow(b: HTMLButtonElement) {
+  b.disabled = true;
+  try {
+    await invoke("follow", { url: source, title: current!.title, items: current!.items, options: options(), dir: prefs.dir });
+    b.textContent = "Ya la sigues";
+  } catch (e) {
+    b.disabled = false;
+    notice(String(e));
+  }
+}
+
+function renderFollows(list: Follow[], quiet = false) {
+  const before = new Map(following.map((f) => [f.id, f.fresh]));
+  following = list;
+  for (const f of list) {
+    const more = f.fresh - (before.get(f.id) ?? 0);
+    if (!quiet && !f.auto && more > 0) tell(f.title, more === 1 ? "Hay un vídeo nuevo" : `Hay ${more} vídeos nuevos`);
+  }
+  $("follows").replaceChildren(...list.map((f) => {
+    const li = el("li"), info = el("div", "info"), side = el("div", "actions");
+    const label = el("label", "check"), box = el("input");
+    const call = (cmd: string, args = {}) => invoke(cmd, { id: f.id, ...args }).catch((e) => notice(String(e)));
+    const news = f.fresh === 1 ? "1 vídeo nuevo" : f.fresh ? `${f.fresh} vídeos nuevos` : "Al día";
+    box.type = "checkbox";
+    box.checked = f.auto;
+    box.onchange = () => call("follow_auto", { auto: box.checked });
+    label.append(box, "Traer lo nuevo sin preguntar");
+    info.append(el("div", "name", f.title), el("div", "status", f.error ?? news), label);
+    if (f.fresh) {
+      const b = el("button", "", f.fresh === 1 ? "Traerlo" : `Traer los ${f.fresh}`);
+      b.onclick = () => call("follow_fetch");
+      side.append(b);
+    }
+    const out = el("button", "quiet", "Dejar de seguir");
+    out.setAttribute("aria-label", `Dejar de seguir: ${f.title}`);
+    out.onclick = () => call("unfollow");
+    side.append(out);
+    li.append(cover(f.thumbnail), info, side);
+    return li;
+  }));
+  refresh();
+}
+
+// ---------- Avisos ----------
+
+const BUSY: Status[] = ["running", "processing", "queued"];
+const busy = () => [...jobs.values()].filter((j) => BUSY.includes(j.status));
+
+function tell(title: string, body: string) {
+  if (prefs.notify ?? true) invoke("notify", { title, body });
+}
+
+let batch = { done: 0, failed: 0, last: "" };
+/** Un solo aviso cuando se vacía la cola, no uno por archivo. */
+function settle() {
+  if (busy().length || !(batch.done + batch.failed)) return;
+  const { done, failed, last } = batch;
+  batch = { done: 0, failed: 0, last: "" };
+  const ok = done === 1 ? last : `${done} descargas terminadas`;
+  const bad = failed === 1 ? "1 ha fallado" : `${failed} han fallado`;
+  tell(done ? "Todo en el nido" : "Algo se me ha caído", [done && ok, failed && bad].filter(Boolean).join(" · "));
+}
+
+let barTimer = 0, barLast = "";
+function taskbar() {
+  if (barTimer) return;
+  barTimer = window.setTimeout(() => {
+    barTimer = 0;
+    const now = busy(), has = (s: Status) => [...jobs.values()].some((j) => j.status === s);
+    const sum = now.reduce((a, j) => a + (j.status === "processing" ? 1 : j.fraction ?? 0), 0);
+    const state = now.length ? (sum ? "normal" : "busy") : has("error") ? "error" : has("paused") ? "paused" : "none";
+    const progress = now.length ? Math.round((sum / now.length) * 100) : 100;
+    if (barLast !== (barLast = state + progress)) invoke("taskbar", { state, progress });
+  }, 400);
 }
 
 function render(j: Job) {
   const before = jobs.get(j.id)?.status;
   let r = rows.get(j.id);
   jobs.set(j.id, j);
+  taskbar();
+  if (before && before !== j.status) {
+    if (j.status === "done") batch = { ...batch, done: batch.done + 1, last: j.title };
+    if (j.status === "error") {
+      batch.failed++;
+      flutter();
+    }
+    settle();
+  }
   if (j.status === "cancelled" || j.status === "done") {
+    const from = r?.pic.getBoundingClientRect();
     r?.li.remove();
     rows.delete(j.id);
     if (j.status === "done") {
-      tile(j);
-      if (before) cheer();
+      const pic = tile(j);
+      refresh();
+      if (before) {
+        cheer();
+        if (from) carry(j.thumbnail, from, pic);
+      }
     } else {
       jobs.delete(j.id);
       document.querySelector(`#tiles [data-id="${j.id}"]`)?.remove();
@@ -352,6 +561,7 @@ function render(j: Job) {
 function voice() {
   const n = (...s: Status[]) => [...jobs.values()].filter((j) => s.includes(j.status)).length;
   const busy = n("running", "processing", "queued");
+  if (document.body.classList.contains("dropping")) return "¡Suéltalo aquí!";
   if (searching) return "A ver qué es esto…";
   if (!$("panel").hidden) return current?.isList ? "¿Cuáles nos llevamos?" : "¿Cómo lo quieres?";
   if (busy) return busy === 1 ? "Voy a por ello" : `Voy a por ${busy} cosas`;
@@ -367,11 +577,16 @@ function refresh() {
   $("flying").hidden = rows.size === 0;
   $("nest").hidden = !done;
   document.body.classList.toggle("searching", searching);
-  document.body.classList.toggle("rest", $("panel").hidden && jobs.size === 0);
+  document.body.classList.toggle("rest", $("panel").hidden && jobs.size === 0 && following.length === 0);
+  $("following").hidden = following.length === 0;
 }
 
 function cheer() {
   document.body.classList.add("happy");
+}
+function flutter() {
+  document.body.classList.add("nervous");
+  setTimeout(() => document.body.classList.remove("nervous"), 1400);
 }
 $("bird").addEventListener("animationend", (e) => {
   if (e.animationName === "hop") document.body.classList.remove("happy");
@@ -396,7 +611,10 @@ async function showVersion() {
   $("engine").textContent = `Actualizar motor (${v})`;
 }
 
-$("search").onsubmit = (e) => { e.preventDefault(); search($("url").value); };
+$("search").onsubmit = (e) => {
+  e.preventDefault();
+  if (!take($("url").value)) search($("url").value);
+};
 $("options").onsubmit = (e) => { e.preventDefault(); download(); };
 $("close").onclick = () => { $("panel").hidden = true; notice(); refresh(); };
 for (const id of ["from", "to"]) $(id).oninput = drag;
@@ -414,7 +632,7 @@ document.querySelectorAll<HTMLInputElement>("[name=format]").forEach((r) => {
 });
 $("quality").onchange = () => { save(isVideo() ? "height" : "bitrate", $("quality").value); refreshOptions(); };
 $("clip").onchange = () => { refreshOptions(); if ($("clip").checked) $("start").focus(); };
-for (const id of ["metadata", "subs"]) {
+for (const id of ["metadata", "subs", "sponsor", "normalize"]) {
   const c = $(id), key = id === "subs" ? "value" : "checked";
   if (prefs[id] != null) (c as any)[key] = prefs[id];
   c.onchange = () => save(id, c[key]);
@@ -446,11 +664,72 @@ $("engine").onclick = async () => {
 document.addEventListener("paste", (e) => {
   const text = e.clipboardData?.getData("text").trim() ?? "";
   const inOther = e.target instanceof HTMLInputElement && e.target.id !== "url";
-  if (!inOther && /^https?:\/\/\S+$/i.test(text)) { e.preventDefault(); search(text); }
+  if (!inOther && /^https?:\/\//i.test(text) && take(text)) e.preventDefault();
 });
 
+// Soltar enlaces del navegador, uno o varios.
+function dropping(on: boolean) {
+  if (document.body.classList.contains("dropping") === on) return;
+  document.body.classList.toggle("dropping", on);
+  refresh();
+}
+document.addEventListener("dragover", (e) => { e.preventDefault(); dropping(true); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) dropping(false); });
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropping(false);
+  const d = e.dataTransfer!;
+  if (!take(d.getData("text/uri-list") || d.getData("text/plain"))) notice("Eso no es un enlace. Arrástralo desde el navegador.");
+});
+
+// Enlaces que llegan de la extensión.
+async function inbox() {
+  const link = await invoke<string | null>("take_link");
+  if (link) search(link);
+}
+
+// Enlace recién copiado: se ofrece, no se busca solo.
+let offered = "";
+async function sniff() {
+  if (!prefs.clipboard) return;
+  const link = await invoke<string | null>("clipboard_link");
+  if (!link || link === offered || link === $("url").value) return;
+  offered = link;
+  $("copied-text").textContent = link;
+  $("copied").hidden = false;
+}
+addEventListener("focus", sniff);
+$("copied-go").onclick = () => { $("copied").hidden = true; search(offered); };
+$("copied-no").onclick = () => { $("copied").hidden = true; };
+
+// Nido, reproductor y ajustes.
+$("nest-search").oninput = sift;
+document.querySelectorAll<HTMLInputElement>("[name=kind]").forEach((r) => (r.onchange = sift));
+$("dock-close").onclick = $("cinema-close").onclick = stop;
+$("cinema").addEventListener("cancel", stop);
+$("check").onclick = async () => {
+  const b = $<HTMLButtonElement>("check");
+  b.disabled = true;
+  b.textContent = "Mirando…";
+  await invoke("follow_check").catch((e) => notice(String(e)));
+  b.disabled = false;
+  b.textContent = "Mirar ahora";
+};
+$("settings-open").onclick = () => $<HTMLDialogElement>("settings").showModal();
+$("settings-close").onclick = () => $<HTMLDialogElement>("settings").close();
+$("extension").onclick = () => invoke("extension_folder").catch((e) => notice(String(e)));
+for (const [id, start] of [["clipboard", false], ["notify", true]] as const) {
+  $(id).checked = prefs[id] ?? start;
+  $(id).onchange = () => save(id, $(id).checked);
+}
+for (const id of ["from", "to"]) $(id).onchange = () => { $("peek").hidden = true; };
+naps(() => searching || busy().length > 0);
+
 await listen<Job>("job", (e) => render(e.payload));
+await listen<Follow[]>("follows", (e) => renderFollows(e.payload));
+await listen("link", inbox);
 (await invoke<Job[]>("jobs")).forEach(render);
+renderFollows(await invoke<Follow[]>("follows"), true);
 refresh();
 invoke("set_max", { max: Number($("max").value) });
 prefs.dir ??= await invoke<string | null>("default_dir");
@@ -485,5 +764,7 @@ listen<number | null>("update", (e) => {
     ? `Descargando la versión nueva: ${Math.floor(e.payload * 100)} %`
     : "Instalando. Urraca se cerrará y volverá a abrirse.";
 });
+inbox();
+sniff();
 checkUpdate();
 setInterval(checkUpdate, 6 * 3600 * 1000);

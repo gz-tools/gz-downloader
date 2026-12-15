@@ -1,7 +1,7 @@
 use super::*;
 
 fn opts(format: &str) -> Options {
-    Options { format: format.into(), height: None, bitrate: None, metadata: true, subs: vec![], clip: None }
+    Options { format: format.into(), metadata: true, ..Default::default() }
 }
 
 #[test]
@@ -92,4 +92,24 @@ fn descargas_reales() {
     }
     assert_eq!(failed, 0);
     assert_eq!(std::fs::read_dir(base.join("salida ñ")).unwrap().count(), cases.len());
+}
+
+/// Capítulos, volumen y patrocinios: CHAPTERS_URL debe tener capítulos.
+#[test]
+#[ignore]
+fn extras_reales() {
+    let t = Tools { bin: Path::new(env!("CARGO_MANIFEST_DIR")).join("bin") };
+    let url = std::env::var("CHAPTERS_URL").expect("CHAPTERS_URL");
+    let p = t.probe(&url).unwrap();
+    println!("capítulos={} láminas={:?}", p.chapters, p.storyboard.map(|s| (s.sheets.len(), s.width, s.fps)));
+    let base = std::env::temp_dir().join("urraca-extras");
+    let _ = std::fs::remove_dir_all(&base);
+    let mut failed = 0;
+    for (i, f) in ["mp3", "opus", "m4a", "ogg", "mp4"].iter().enumerate() {
+        let o = Options { chapters: true, normalize: true, sponsor: true, height: Some(360), ..opts(f) };
+        let r = t.download(&url, &o, &base.join(f), &base.join(format!("tmp{i}")), std::mem::forget, |_| {});
+        failed += r.is_err() as u32;
+        println!("{f}: {r:?}");
+    }
+    assert_eq!(failed, 0);
 }
