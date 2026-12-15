@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#58cfae"/>
+  <!-- cola larga -->
+  <path d="M190 300 62 420a17 17 0 0 0 18 28l172-62Z" fill="#1f5fd0" stroke="#13211d" stroke-width="14" stroke-linejoin="round"/>
+  <!-- vientre blanco y cuerpo negro con cabeza -->
+  <path d="M190 378C252 432 372 396 380 256L290 300Z" fill="#fff"/>
+  <path d="M384 190c0-56-42-98-96-98-52 0-88 36-98 88-10 54-34 96-72 140 40 34 92 44 140 30 74-20 126-84 126-160Z" fill="#13211d"/>
+  <!-- hombro blanco y ala azul -->
+  <path d="M232 226c44 8 62 40 46 74-22 42-84 54-140 22 46-18 76-46 94-96Z" fill="#fff"/>
+  <path d="M138 322c34-12 60-30 78-56 28 2 46 14 58 42-28 36-84 44-136 14Z" fill="#2f74ea"/>
+  <!-- el pico es un botón de play -->
+  <path d="M372 130 462 180a10 10 0 0 1 0 17L372 247Z" fill="#ffc83d" stroke="#ffc83d" stroke-width="22" stroke-linejoin="round"/>
+  <circle cx="306" cy="168" r="27" fill="#fff"/><circle cx="313" cy="168" r="14" fill="#13211d"/>
+</svg>

@@ -1,0 +1,470 @@
+//! Todo lo que habla con yt-dlp: argumentos, análisis de enlaces y ejecución.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::os::windows::{io::AsRawHandle, process::CommandExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Tope de elementos que se leen de una lista (las "mix" de YouTube son infinitas).
+const MAX_ENTRIES: u32 = 1000;
+
+/// Al soltarlo, Windows mata yt-dlp y todos sus hijos (ffmpeg, deno).
+pub struct KillHandle(#[allow(dead_code)] win32job::Job);
+// SAFETY: solo envuelve un HANDLE del kernel, utilizable desde cualquier hilo.
+unsafe impl Send for KillHandle {}
+
+#[derive(Clone)]
+pub struct Tools {
+    pub bin: PathBuf,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Clip {
+    pub start: f64,
+    pub end: Option<f64>,
+    pub exact: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Options {
+    /// mp4, mkv, mp3, m4a, opus, ogg
+    pub format: String,
+    /// Altura máxima del vídeo; None = la mejor.
+    pub height: Option<u32>,
+    /// Kbps para mp3/ogg; None = la mejor.
+    pub bitrate: Option<u32>,
+    pub metadata: bool,
+    /// Idiomas de subtítulos: "es", "en"
+    pub subs: Vec<String>,
+    pub clip: Option<Clip>,
+}
+
+impl Options {
+    pub fn is_video(&self) -> bool {
+        matches!(self.format.as_str(), "mp4" | "mkv")
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.format.as_str(), "mp4" | "mkv" | "mp3" | "m4a" | "opus" | "ogg") {
+            return Err("Formato no admitido.".into());
+        }
+        if self.subs.iter().any(|s| !matches!(s.as_str(), "es" | "en")) {
+            return Err("Idioma de subtítulos no admitido.".into());
+        }
+        if let Some(c) = &self.clip {
+            let ok = c.start.is_finite()
+                && c.start >= 0.0
+                && c.end.is_none_or(|e| e.is_finite() && e > c.start);
+            if !ok {
+                return Err("El fin del fragmento debe ser posterior al inicio.".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub url: String,
+    pub title: String,
+    pub channel: Option<String>,
+    pub duration: Option<f64>,
+    pub thumbnail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Probe {
+    pub is_list: bool,
+    pub title: String,
+    pub heights: Vec<u32>,
+    pub items: Vec<Item>,
+    /// El enlace era de un vídeo que además está dentro de una lista.
+    pub list_url: Option<String>,
+}
+
+pub enum Event {
+    /// Fracción 0..1 si se conoce el total.
+    Progress { fraction: Option<f64>, bytes: Option<f64>, total: Option<f64> },
+    Processing,
+}
+
+pub fn check_url(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    if (lower.starts_with("https://") || lower.starts_with("http://"))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        Ok(())
+    } else {
+        Err("Eso no parece un enlace. Debe empezar por https://".into())
+    }
+}
+
+fn query<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+    let q = url.split_once('?')?.1.split('#').next()?;
+    q.split('&').find_map(|p| p.split_once('=').filter(|(k, v)| *k == key && !v.is_empty()).map(|(_, v)| v))
+}
+
+fn stamp(s: f64) -> String {
+    let t = s as u64;
+    if t >= 3600 {
+        format!("{}.{:02}.{:02}", t / 3600, t / 60 % 60, t % 60)
+    } else {
+        format!("{}.{:02}", t / 60, t % 60)
+    }
+}
+
+pub fn safe_folder(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*%$"#.contains(c) { '_' } else { c })
+        .take(100)
+        .collect();
+    let s = s.trim().trim_end_matches(['.', ' ']).to_string();
+    if s.is_empty() { "Lista".into() } else { s }
+}
+
+impl Tools {
+    fn command(&self) -> Command {
+        let mut c = Command::new(self.bin.join("yt-dlp.exe"));
+        let mut deno = OsString::from("deno:");
+        deno.push(self.bin.join("deno.exe"));
+        c.args(["--ignore-config", "--encoding", "utf-8", "--color", "never"])
+            .arg("--js-runtimes")
+            .arg(deno)
+            .arg("--ffmpeg-location")
+            .arg(&self.bin)
+            .stdin(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        c
+    }
+
+    pub fn version(&self) -> Result<String, String> {
+        let o = self.command().arg("--version").output().map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    }
+
+    pub fn update(&self) -> Result<String, String> {
+        let o = self.command().arg("-U").output().map_err(|e| e.to_string())?;
+        if o.status.success() { self.version() } else { Err(explain(&String::from_utf8_lossy(&o.stderr))) }
+    }
+
+    pub fn probe(&self, url: &str) -> Result<Probe, String> {
+        check_url(url)?;
+        let o = self
+            .command()
+            .args(["-J", "--flat-playlist", "--no-playlist", "--no-warnings"])
+            .args(["--playlist-end", &MAX_ENTRIES.to_string()])
+            .args(["--", url])
+            .output()
+            .map_err(|e| format!("No se pudo iniciar yt-dlp: {e}"))?;
+        if !o.status.success() {
+            return Err(explain(&String::from_utf8_lossy(&o.stderr)));
+        }
+        let v: Value =
+            serde_json::from_slice(&o.stdout).map_err(|_| "Respuesta inesperada de yt-dlp.".to_string())?;
+        let title = v["title"].as_str().unwrap_or("Sin título").to_string();
+
+        if v["_type"] == "playlist" {
+            let mut items = Vec::new();
+            collect(&v, &mut items);
+            if items.is_empty() {
+                return Err("La lista está vacía o es privada.".into());
+            }
+            return Ok(Probe { is_list: true, title, heights: vec![], items, list_url: None });
+        }
+        if v["is_live"] == true || v["live_status"] == "is_upcoming" {
+            return Err("Es un directo o un estreno. Podrás descargarlo cuando termine.".into());
+        }
+        let mut heights: Vec<u32> = v["formats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|f| f["vcodec"] != "none")
+            .filter_map(|f| f["height"].as_u64().map(|h| h as u32))
+            .filter(|h| *h >= 144)
+            .collect();
+        heights.sort_unstable_by(|a, b| b.cmp(a));
+        heights.dedup();
+        let list_url = query(url, "v")
+            .and_then(|_| query(url, "list"))
+            .map(|l| format!("https://www.youtube.com/playlist?list={l}"));
+        let mut item = to_item(&v);
+        item.url = v["webpage_url"].as_str().unwrap_or(url).to_string();
+        Ok(Probe { is_list: false, title, heights, items: vec![item], list_url })
+    }
+
+    fn args(&self, o: &Options, tmp: &Path) -> Vec<OsString> {
+        let mut a: Vec<OsString> = Vec::new();
+        let mut add = |xs: &[&str]| a.extend(xs.iter().map(OsString::from));
+        add(&["--no-playlist", "--newline", "--progress", "--no-mtime", "--windows-filenames", "-N", "4"]);
+        add(&[
+            "--progress-template",
+            "download:[P]%(info.vcodec)s|%(info.acodec)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
+            "--progress-template",
+            "postprocess:[PP]%(progress.status)s",
+            "--print",
+            "after_move:[F]%(filepath)s",
+        ]);
+
+        let mut tag = String::new();
+        if o.is_video() {
+            // Primero la resolución pedida; a igualdad, códecs compatibles para no recodificar.
+            let res = o.height.map(|h| format!("res:{h}")).unwrap_or_else(|| "res".into());
+            let sort =
+                if o.format == "mp4" { format!("{res},fps,vcodec:h264,acodec:m4a") } else { format!("{res},fps") };
+            add(&["-f", "bv*+ba/b", "-S", &sort, "--merge-output-format", &o.format, "--remux-video", &o.format]);
+            tag.push_str(" (%(height)sp)");
+        } else {
+            let (src, codec) = match o.format.as_str() {
+                "m4a" => ("ba[ext=m4a]/ba/b", "m4a"),
+                "opus" => ("ba[acodec=opus]/ba/b", "opus"),
+                "ogg" => ("ba/b", "vorbis"),
+                _ => ("ba/b", "mp3"),
+            };
+            // En Vorbis, "0" serían más de 500 kbps: enorme y sin ganancia sobre el original.
+            let best = if codec == "vorbis" { "256K" } else { "0" };
+            let quality = o.bitrate.map(|b| format!("{b}K")).unwrap_or_else(|| best.into());
+            add(&["-f", src, "-x", "--audio-format", codec, "--audio-quality", &quality]);
+            if let Some(b) = o.bitrate {
+                tag.push_str(&format!(" ({b}k)"));
+            }
+        }
+        if o.metadata {
+            add(&["--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"]);
+            if !o.is_video() {
+                // Carátula cuadrada, como la esperan los reproductores de música.
+                add(&["--ppa", r#"ThumbnailsConvertor+ffmpeg_o:-vf "crop=w='min(iw,ih)':h='min(iw,ih)'""#]);
+            }
+        }
+        if o.is_video() && !o.subs.is_empty() {
+            let langs: Vec<&str> =
+                o.subs.iter().map(|l| if l == "es" { "es,es-ES,es-419" } else { "en,en-US,en-GB" }).collect();
+            // -i: si faltan o fallan los subtítulos, el vídeo se guarda igualmente.
+            add(&["-i", "--write-subs", "--write-auto-subs", "--embed-subs", "--compat-options", "no-keep-subs"]);
+            add(&["--sub-langs", &langs.join(",")]);
+        }
+        if let Some(c) = &o.clip {
+            let end = c.end.map(|e| e.to_string()).unwrap_or_else(|| "inf".into());
+            add(&["--download-sections", &format!("*{}-{end}", c.start)]);
+            tag.push_str(&format!(" {}-{}", stamp(c.start), c.end.map(stamp).unwrap_or_else(|| "fin".into())));
+            if c.exact {
+                add(&["--force-keyframes-at-cuts"]);
+                tag.push_str(" exacto");
+            }
+        }
+        add(&["-o", &format!("%(title).150B{tag} [%(id)s].%(ext)s")]);
+        a.push("-P".into());
+        a.push(tmp.into());
+        a
+    }
+
+    /// Avisa si algún idioma pedido no ha acabado dentro del archivo.
+    fn missing_subs(&self, file: &Path, o: &Options) -> Option<String> {
+        if !o.is_video() || o.subs.is_empty() {
+            return None;
+        }
+        let out = Command::new(self.bin.join("ffprobe.exe"))
+            .args(["-v", "error", "-select_streams", "s", "-show_entries", "stream_tags=language", "-of", "csv=p=0"])
+            .arg(file)
+            .stdin(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        let found = String::from_utf8_lossy(&out.stdout).into_owned();
+        let missing: Vec<&str> = [("es", "spa", "español"), ("en", "eng", "inglés")]
+            .iter()
+            .filter(|(id, tag, _)| o.subs.iter().any(|s| s == id) && !found.contains(tag))
+            .map(|(.., name)| *name)
+            .collect();
+        (!missing.is_empty()).then(|| format!("sin subtítulos en {}: el sitio no los ha dado", missing.join(" ni ")))
+    }
+
+    /// Bloquea hasta que termina. Devuelve la ruta final y, si procede, un aviso.
+    ///
+    /// yt-dlp trabaja solo en `tmp`: si viera la carpeta de destino, tomaría archivos ya
+    /// terminados como intermedios y los borraría (p. ej. un M4A al crear después un OGG).
+    pub fn download(
+        &self,
+        url: &str,
+        o: &Options,
+        dir: &Path,
+        tmp: &Path,
+        on_spawn: impl FnOnce(KillHandle),
+        mut on_event: impl FnMut(Event),
+    ) -> Result<(PathBuf, Option<String>), String> {
+        check_url(url)?;
+        let mut child = self
+            .command()
+            .args(self.args(o, tmp))
+            .args(["--", url])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("No se pudo iniciar yt-dlp: {e}"))?;
+
+        let mut info = win32job::ExtendedLimitInfo::new();
+        info.limit_kill_on_job_close();
+        let job = win32job::Job::create_with_limit_info(&info)
+            .and_then(|j| j.assign_process(child.as_raw_handle() as _).map(|_| j));
+        match job {
+            Ok(j) => on_spawn(KillHandle(j)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("No se pudo controlar el proceso: {e}"));
+            }
+        }
+
+        let mut err = child.stderr.take().unwrap();
+        let errors = std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = err.read_to_end(&mut b);
+            String::from_utf8_lossy(&b).into_owned()
+        });
+
+        let mut file = None;
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut buf = Vec::new();
+        while out.read_until(b'\n', &mut buf).unwrap_or(0) > 0 {
+            let line = String::from_utf8_lossy(&buf);
+            let line = line.trim();
+            if let Some(p) = line.strip_prefix("[P]") {
+                on_event(parse_progress(p, o.is_video()));
+            } else if line.starts_with("[PP]") {
+                on_event(Event::Processing);
+            } else if let Some(p) = line.strip_prefix("[F]") {
+                file = Some(PathBuf::from(p));
+            }
+            buf.clear();
+        }
+        let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        let errors = errors.join().unwrap_or_default();
+        match file {
+            Some(f) if f.is_file() && (ok || !o.subs.is_empty()) => {
+                let warning = self.missing_subs(&f, o);
+                deliver(&f, dir).map(|f| (f, warning)).map_err(|e| format!("No se pudo guardar en la carpeta de destino: {e}"))
+            }
+            _ => Err(explain(&errors)),
+        }
+    }
+}
+
+/// Mueve el archivo a `dir` sin pisar nunca uno existente: añade " (2)", " (3)"...
+fn deliver(file: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    use std::fs;
+    fs::create_dir_all(dir)?;
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let ext = file.extension().unwrap_or_default().to_string_lossy().into_owned();
+    let mut n = 1;
+    let target = loop {
+        let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") };
+        let p = dir.join(name);
+        // create_new reserva el nombre aunque terminen dos descargas a la vez.
+        match fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(_) => break p,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    // rename no funciona entre discos distintos; entonces se copia.
+    let moved = fs::rename(file, &target).or_else(|_| fs::copy(file, &target).map(|_| ()));
+    if let Err(e) = moved {
+        let _ = fs::remove_file(&target);
+        return Err(e);
+    }
+    Ok(target)
+}
+
+fn parse_progress(p: &str, video_job: bool) -> Event {
+    let f: Vec<&str> = p.split('|').collect();
+    let num = |i: usize| f.get(i).and_then(|s| s.parse::<f64>().ok());
+    let bytes = num(2);
+    let total = num(3).or(num(4)).filter(|t| *t > 0.0);
+    let raw = bytes.zip(total).map(|(b, t)| (b / t).min(1.0));
+    // Vídeo y audio se bajan por separado: una sola barra, 90 % + 10 %.
+    let fraction = raw.map(|r| match (video_job, f[0] == "none", f.get(1) == Some(&"none")) {
+        (true, false, true) => r * 0.9,
+        (true, true, _) => 0.9 + r * 0.1,
+        _ => r,
+    });
+    Event::Progress { fraction, bytes, total }
+}
+
+/// Aplana canales (Vídeos / Shorts / Directos vienen como listas anidadas).
+fn collect(v: &Value, out: &mut Vec<Item>) {
+    for e in v["entries"].as_array().into_iter().flatten() {
+        if e["entries"].is_array() {
+            collect(e, out);
+        } else if !e.is_null() {
+            let item = to_item(e);
+            let hidden = matches!(item.title.as_str(), "[Private video]" | "[Deleted video]");
+            if check_url(&item.url).is_ok() && !hidden {
+                out.push(item);
+            }
+        }
+    }
+}
+
+fn to_item(v: &Value) -> Item {
+    let s = |k: &str| v[k].as_str().map(str::to_string);
+    // De las miniaturas de una lista basta una pequeña: la primera.
+    let thumb = s("thumbnail").or_else(|| v["thumbnails"][0]["url"].as_str().map(str::to_string));
+    Item {
+        url: s("url").or_else(|| s("webpage_url")).unwrap_or_default(),
+        title: s("title").unwrap_or_else(|| "Sin título".into()),
+        channel: s("channel").or_else(|| s("uploader")),
+        duration: v["duration"].as_f64(),
+        thumbnail: thumb.filter(|t| t.starts_with("https://")),
+    }
+}
+
+/// Traduce los errores habituales; el resto se muestra tal cual.
+pub fn explain(stderr: &str) -> String {
+    let line =
+        stderr.lines().rev().find(|l| l.contains("ERROR:")).unwrap_or_else(|| stderr.lines().last().unwrap_or(""));
+    let l = line.to_lowercase();
+    let has = |xs: &[&str]| xs.iter().any(|x| l.contains(x));
+    let msg = if has(&["private video"]) {
+        "El vídeo es privado."
+    } else if has(&["not a bot"]) {
+        "YouTube está limitando tu conexión. Espera un rato y vuelve a intentarlo."
+    } else if has(&["confirm your age", "age-restricted"]) {
+        "El vídeo tiene restricción de edad y exige iniciar sesión."
+    } else if has(&["members-only", "join this channel"]) {
+        "El vídeo es solo para miembros del canal."
+    } else if has(&["drm"]) {
+        "El vídeo está protegido con DRM y no se puede descargar."
+    } else if has(&["getaddrinfo", "timed out", "connection", "unable to connect"]) {
+        "No hay conexión con el sitio. Revisa tu internet y reintenta."
+    } else if has(&["no space left", "errno 28"]) {
+        "No queda espacio en el disco."
+    } else if has(&["permission denied", "errno 13"]) {
+        "No se puede escribir en la carpeta de destino."
+    } else if has(&["403"]) {
+        "El sitio ha rechazado la descarga (403). Actualiza el motor y reintenta."
+    } else if has(&["unsupported url"]) {
+        "Ese sitio o enlace no está soportado."
+    } else if has(&["unavailable", "not available"]) {
+        "El vídeo no está disponible."
+    } else {
+        let raw = line.trim().trim_start_matches("ERROR:").trim();
+        return if raw.is_empty() {
+            "La descarga ha fallado sin dar detalles.".into()
+        } else {
+            raw.chars().take(220).collect()
+        };
+    };
+    msg.into()
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

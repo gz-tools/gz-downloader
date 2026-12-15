@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Urraca</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body class="rest">
+    <header>
+      <div class="stage">
+        <div class="perch">
+          <svg id="bird" viewBox="30 82 462 362" aria-hidden="true">
+            <g class="bird">
+              <g stroke="#13211d" stroke-width="11" stroke-linecap="round"><path d="M262 386v52M304 380v58" /></g>
+              <path class="tail" d="M196 284 52 340a18 18 0 0 0 9 35l190 4Z" fill="#1f5fd0" stroke="#13211d" stroke-width="14" stroke-linejoin="round" />
+              <path d="M190 366C252 424 372 396 380 256L290 300Z" fill="#fff" />
+              <path d="M384 190c0-56-42-98-96-98-52 0-88 36-98 88-10 54-34 96-72 140 40 34 92 44 140 30 74-20 126-84 126-160Z" fill="#13211d" />
+              <path d="M232 226c44 8 62 40 46 74-22 42-84 54-140 22 46-18 76-46 94-96Z" fill="#fff" />
+              <path d="M138 322c34-12 60-30 78-56 28 2 46 14 58 42-28 36-84 44-136 14Z" fill="#2f74ea" />
+              <path d="M372 130 462 180a10 10 0 0 1 0 17L372 247Z" fill="#ffc83d" stroke="#ffc83d" stroke-width="22" stroke-linejoin="round" />
+              <circle cx="306" cy="168" r="27" fill="#fff" />
+              <circle id="pupil" cx="311" cy="168" r="14" fill="#13211d" />
+              <path class="lid" d="M277 168a29 29 0 0 1 58 0Z" fill="#13211d" />
+            </g>
+          </svg>
+          <h1 id="voice" aria-live="polite">¿Qué nos llevamos hoy?</h1>
+        </div>
+        <form id="search">
+          <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" autofocus
+            aria-label="Enlace del vídeo, lista o canal" placeholder="Pega aquí el enlace" />
+          <button id="go">Buscar</button>
+        </form>
+        <p id="notice" role="alert" hidden></p>
+        <p id="tip">Un vídeo, una lista o un canal entero. También vale pulsar Ctrl+V en cualquier momento.</p>
+      </div>
+    </header>
+
+    <main>
+      <section id="panel" hidden aria-label="Opciones de descarga">
+        <div class="sheet">
+          <div id="summary"></div>
+          <form id="options">
+            <div class="formats">
+              <fieldset>
+                <legend>Vídeo</legend>
+                <label><input type="radio" name="format" value="mp4" checked /><span>MP4</span></label>
+                <label><input type="radio" name="format" value="mkv" /><span>MKV</span></label>
+              </fieldset>
+              <fieldset>
+                <legend>Solo audio</legend>
+                <label><input type="radio" name="format" value="mp3" /><span>MP3</span></label>
+                <label><input type="radio" name="format" value="m4a" /><span>M4A</span></label>
+                <label><input type="radio" name="format" value="ogg" /><span>OGG</span></label>
+                <label><input type="radio" name="format" value="opus" /><span>OPUS</span></label>
+              </fieldset>
+            </div>
+            <p id="hint"></p>
+            <div class="row">
+              <label class="field" id="quality-field"><span>Calidad</span><select id="quality"></select></label>
+              <label class="field" id="subs-field"><span>Subtítulos</span>
+                <select id="subs">
+                  <option value="">Sin subtítulos</option>
+                  <option value="es">Español</option>
+                  <option value="en">Inglés</option>
+                  <option value="es,en">Español e inglés</option>
+                </select>
+              </label>
+            </div>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="metadata" checked /> Guardar carátula, título y autor</label>
+              <label class="check" id="clip-toggle"><input type="checkbox" id="clip" /> Llevarme solo un trozo</label>
+            </div>
+            <div id="clip-fields" hidden>
+              <div id="range">
+                <div class="track"><i id="span"></i></div>
+                <input type="range" id="from" min="0" step="1" aria-label="Inicio del trozo" />
+                <input type="range" id="to" min="0" step="1" aria-label="Fin del trozo" />
+              </div>
+              <div class="row">
+                <label class="field"><span>Desde</span><input id="start" placeholder="0:00" /></label>
+                <label class="field"><span>Hasta</span><input id="end" placeholder="final" /></label>
+                <label class="check"><input type="checkbox" id="exact" /> Corte exacto, algo más lento</label>
+              </div>
+            </div>
+            <div class="send">
+              <button id="download">Descargar</button>
+              <button type="button" class="quiet" id="close">Ahora no</button>
+            </div>
+          </form>
+        </div>
+        <div id="list" hidden>
+          <div class="list-head">
+            <label class="check"><input type="checkbox" id="all" checked /> <span id="count"></span></label>
+            <input id="filter" type="search" placeholder="Filtrar por título" aria-label="Filtrar por título" />
+          </div>
+          <ul id="entries"></ul>
+        </div>
+      </section>
+
+      <section id="flying" hidden>
+        <h2>De camino</h2>
+        <ul id="jobs"></ul>
+      </section>
+
+      <section id="nest" hidden>
+        <div class="head">
+          <h2>En el nido</h2>
+          <button type="button" class="quiet" id="clear" title="Los archivos no se borran">Vaciar la vista</button>
+        </div>
+        <ul id="tiles"></ul>
+      </section>
+    </main>
+
+    <aside id="update" hidden>
+      <span id="update-text"></span>
+      <button type="button" id="update-go">Actualizar</button>
+    </aside>
+
+    <footer>
+      <button type="button" class="quiet" id="dir" title="Cambiar carpeta de destino"></button>
+      <label>Descargas a la vez
+        <select id="max"><option>1</option><option>2</option><option selected>3</option><option>5</option><option>8</option></select>
+      </label>
+      <button type="button" class="quiet" id="engine" title="Actualiza yt-dlp. Hazlo si YouTube deja de funcionar.">Actualizar motor</button>
+    </footer>
+  </body>
+</html>
