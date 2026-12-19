@@ -46,7 +46,8 @@
         "installMode": "currentUser",
         "languages": [
           "Spanish"
-        ]
+        ],
+        "installerHooks": "./windows/migrar-urraca.nsh"
       }
     },
     "icon": [
