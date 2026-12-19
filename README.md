@@ -1,22 +1,23 @@
-# Urraca
+# GZ Downloader
 
-Como la urraca, se lleva al nido lo que brilla: app de escritorio para Windows y Linux (Rust + Tauri) que descarga vídeo (MP4, MKV) y audio (MP3, M4A, OGG, OPUS).
+App de escritorio para Windows y Linux (Rust + Tauri) que descarga vídeo (MP4, MKV) y audio (MP3, M4A, OGG, OPUS)
+de vídeos, listas y canales, con yt-dlp y FFmpeg. Antes se llamaba Urraca, y la urraca sigue de mascota.
 Úsala con contenido propio, libre o que tengas permiso para descargar.
 
-**Descargar:** [última versión](https://github.com/gontzi/urraca/releases/latest). Urraca avisa cuando hay una nueva y se actualiza sola.
+**Descargar:** [última versión](https://github.com/gontzi/urraca/releases/latest). La app avisa cuando hay una nueva y se actualiza sola.
 
 | Sistema | Archivo |
 | --- | --- |
-| Windows 10 y 11 | `Urraca_X.Y.Z_x64-setup.exe` |
-| Ubuntu, Debian, Mint, Pop!_OS… | `Urraca_X.Y.Z_amd64.deb` (`sudo apt install ./Urraca_*.deb`) |
-| Fedora, openSUSE… | `Urraca-X.Y.Z-1.x86_64.rpm` (`sudo dnf install ./Urraca-*.rpm`) |
-| Arch y cualquier otra | `Urraca_X.Y.Z_amd64.AppImage` (`chmod +x` y ábrelo) |
+| Windows 10 y 11 | `GZ-Downloader_X.Y.Z_x64-setup.exe` |
+| Ubuntu, Debian, Mint, Pop!_OS… | `.deb` (`sudo apt install ./GZ-Downloader_*.deb`) |
+| Fedora, openSUSE… | `.rpm` (`sudo dnf install ./GZ-Downloader-*.rpm`) |
+| Arch y cualquier otra | `.AppImage` (`chmod +x` y ábrelo) |
 
 En Linux, con `.deb` o `.rpm` la actualización pide la contraseña de administrador; el AppImage se actualiza sin ella.
 El reproductor integrado usa GStreamer: si un vídeo no se reproduce dentro de la app, instala los plugins
 `good` y `libav` de GStreamer (el AppImage ya los lleva).
 
-**Privacidad:** Urraca no tiene servidor propio. Se conecta al sitio del vídeo, a GitHub para buscar versiones nuevas
+**Privacidad:** GZ Downloader no tiene servidor propio. Se conecta al sitio del vídeo, a GitHub para buscar versiones nuevas
 y, solo si activas «Quitar los patrocinios», a SponsorBlock.
 
 ## Cómo está hecha
@@ -26,7 +27,7 @@ y, solo si activas «Quitar los patrocinios», a SponsorBlock.
 - `src-tauri/src/follow.rs`: listas y canales que se siguen.
 - `src-tauri/src/lib.rs`: órdenes que usa la interfaz.
 - `src/`: interfaz en TypeScript, sin framework. Letra Gabarito (licencia OFL).
-- `extension/`: botón «Llevar a Urraca» para Chrome, Edge y similares. Instalación en `LEEME.txt`.
+- `extension/`: botón «Descargar con GZ» para Chrome, Edge y similares. Instalación en `LEEME.txt`.
 - Datos en `%LOCALAPPDATA%\\local.urraca.app` (Windows) o `~/.local/share/local.urraca.app` (Linux):
   `nido.json` (cola y descargas), `siguiendo.json` y `en-curso/`. En Linux también `bin/yt-dlp`, una copia
   del incluido que «Actualizar el motor» puede sustituir, y `extension/`.
@@ -43,7 +44,7 @@ No van en git. Deben estar en `src-tauri/bin/`:
 
 En Linux, `./scripts/binarios-linux.sh` los descarga y comprueba sus sumas SHA-256 (las bibliotecas
 que comparten ffmpeg y ffprobe van en `src-tauri/lib/`). Si falta alguno,
-Urraca usa el del sistema (el que esté en el `PATH`), lo que basta para desarrollar.
+la app usa el del sistema (el que esté en el `PATH`), lo que basta para desarrollar.
 
 Licencias y código fuente de lo incluido: [AVISOS.md](AVISOS.md).
 
@@ -87,5 +88,6 @@ o define `CARGO_TARGET_DIR`.
    el `.deb` y el `.rpm`; mejor compilar en una distribución con glibc antigua (p. ej. Ubuntu 22.04 en un
    contenedor) para que funcionen en todas.
 
-Las actualizaciones se firman con `~/.tauri/urraca.key`. Esa clave no está en el repositorio y no debe estarlo.
+Las actualizaciones se firman con `~/.tauri/urraca.key` (conserva el nombre antiguo, igual que el
+identificador `local.urraca.app`, para que las copias instaladas sigan actualizándose y conserven sus datos). Esa clave no está en el repositorio y no debe estarlo.
 Si se pierde, las copias instaladas no aceptarán más actualizaciones: guarda una copia de seguridad.

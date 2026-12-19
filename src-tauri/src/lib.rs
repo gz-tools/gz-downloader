@@ -20,15 +20,15 @@ use tauri_plugin_updater::UpdaterExt;
 type Q<'a> = State<'a, Arc<Queue>>;
 type F<'a> = State<'a, Arc<Follows>>;
 
-/// Enlace recibido de fuera (urraca://...) que la interfaz aún no ha recogido.
+/// Enlace recibido de fuera (gzdownloader://...) que la interfaz aún no ha recogido.
 #[derive(Default)]
 struct Inbox(Mutex<Option<String>>);
 
-/// De "urraca://get?url=https%3A%2F%2F..." saca el enlace, solo si es una web.
-/// Cualquier página puede abrir urraca://, así que esto nunca descarga: solo busca.
+/// De "gzdownloader://get?url=https%3A%2F%2F..." saca el enlace, solo si es una web.
+/// Cualquier página puede abrir gzdownloader://, así que esto nunca descarga: solo busca.
 fn link_from(deep: &url::Url) -> Option<String> {
     let link = deep.query_pairs().find(|(k, _)| k == "url")?.1.into_owned();
-    (deep.scheme() == "urraca" && engine::check_url(&link).is_ok()).then_some(link)
+    (deep.scheme() == "gzdownloader" && engine::check_url(&link).is_ok()).then_some(link)
 }
 
 fn focus(app: &AppHandle) {
@@ -276,9 +276,9 @@ fn tint_title_bar(app: &tauri::App) {
     }
 }
 
-/// En Linux Urraca vive en una carpeta de solo lectura (o dentro del AppImage), así que
+/// En Linux la app vive en una carpeta de solo lectura (o dentro del AppImage), así que
 /// yt-dlp se copia a la de datos para que «Actualizar el motor» pueda sustituirlo.
-/// Cada versión de Urraca vuelve a poner el suyo, igual que el instalador de Windows.
+/// Cada versión de la app vuelve a poner el suyo, igual que el instalador de Windows.
 #[cfg(unix)]
 fn writable_engine(tools: &mut Tools, data: &std::path::Path, version: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -357,7 +357,7 @@ pub fn run() {
                 }
             });
 
-            // Los paquetes .deb y .rpm registran urraca:// al instalarse; un AppImage, no.
+            // Los paquetes .deb y .rpm registran gzdownloader:// al instalarse; un AppImage, no.
             #[cfg(target_os = "linux")]
             if std::env::var_os("APPIMAGE").is_some() || cfg!(debug_assertions) {
                 let _ = app.deep_link().register_all();
@@ -392,9 +392,9 @@ mod tests {
     #[test]
     fn enlaces_de_fuera() {
         let get = |s: &str| link_from(&s.parse().unwrap());
-        assert_eq!(get("urraca://get?url=https%3A%2F%2Fyoutu.be%2Fx%3Ft%3D1").as_deref(), Some("https://youtu.be/x?t=1"));
-        assert_eq!(get("urraca://get?url=file%3A%2F%2F%2Fc%3A%2Fx"), None);
-        assert_eq!(get("urraca://get?url=--exec"), None);
+        assert_eq!(get("gzdownloader://get?url=https%3A%2F%2Fyoutu.be%2Fx%3Ft%3D1").as_deref(), Some("https://youtu.be/x?t=1"));
+        assert_eq!(get("gzdownloader://get?url=file%3A%2F%2F%2Fc%3A%2Fx"), None);
+        assert_eq!(get("gzdownloader://get?url=--exec"), None);
         assert_eq!(get("https://x.com/?url=https%3A%2F%2Fy.com"), None);
     }
 }

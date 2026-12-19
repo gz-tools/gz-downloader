@@ -3,7 +3,7 @@
 // Ejecútalo en Windows y en Linux (en cualquier orden): el primero crea la versión y el segundo
 // añade sus archivos y su parte de latest.json.
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -17,18 +17,19 @@ const tag = `v${version}`;
 const target = process.env.CARGO_TARGET_DIR ?? "src-tauri/target";
 const bundle = join(target, "release/bundle");
 
-// Archivo que se sube → claves de latest.json que lo instalan.
+// Carpeta y extensión del instalador → claves de latest.json que lo instalan.
 const PLATFORMS = {
-  win32: [[join(bundle, "nsis", `Urraca_${version}_x64-setup.exe`), ["windows-x86_64"]]],
+  win32: [["nsis", "-setup.exe", ["windows-x86_64"]]],
   linux: [
-    [join(bundle, "appimage", `Urraca_${version}_amd64.AppImage`), ["linux-x86_64", "linux-x86_64-appimage"]],
-    [join(bundle, "deb", `Urraca_${version}_amd64.deb`), ["linux-x86_64-deb"]],
-    [join(bundle, "rpm", `Urraca-${version}-1.x86_64.rpm`), ["linux-x86_64-rpm"]],
+    ["appimage", ".AppImage", ["linux-x86_64", "linux-x86_64-appimage"]],
+    ["deb", ".deb", ["linux-x86_64-deb"]],
+    ["rpm", ".rpm", ["linux-x86_64-rpm"]],
   ],
 }[process.platform];
 if (!PLATFORMS) throw new Error(`No se publica desde ${process.platform}: usa Windows o Linux.`);
 
 if (out("git", "status", "--porcelain")) throw new Error("Hay cambios sin guardar en git.");
+// La clave conserva el nombre de cuando la app se llamaba Urraca.
 const key = join(homedir(), ".tauri", "urraca.key");
 if (!existsSync(key)) throw new Error(`Falta la clave de firma: ${key}`);
 
@@ -39,7 +40,7 @@ let manifest = { version, notes, pub_date: new Date().toISOString(), platforms: 
 if (exists) {
   execFileSync("gh", ["release", "download", tag, "--repo", REPO, "-p", "latest.json", "-D", "instalador"]);
   manifest = JSON.parse(readFileSync("instalador/latest.json", "utf8"));
-  const done = PLATFORMS[0][1].find((k) => manifest.platforms[k]);
+  const done = PLATFORMS[0][2].find((k) => manifest.platforms[k]);
   if (done) throw new Error(`${tag} ya está publicada para ${done}: sube el número de versión en tauri.conf.json.`);
 } else if (process.platform === "linux" && !existsSync("src-tauri/bin/yt-dlp")) {
   throw new Error("Faltan los programas incluidos: ./scripts/binarios-linux.sh");
@@ -53,8 +54,12 @@ const build = spawnSync("npx tauri build", {
 if (build.status !== 0) throw new Error("La compilación ha fallado.");
 
 const assets = [];
-for (const [file, keys] of PLATFORMS) {
-  const name = file.split(/[\\/]/).pop();
+for (const [dir, ext, keys] of PLATFORMS) {
+  const found = readdirSync(join(bundle, dir)).find((f) => f.endsWith(ext) && f.includes(version));
+  if (!found) throw new Error(`No se ha generado el ${ext} en ${join(bundle, dir)}.`);
+  const file = join(bundle, dir, found);
+  // GitHub cambia los espacios por puntos: mejor subirlo ya con guiones ("GZ-Downloader_…").
+  const name = found.replaceAll(" ", "-");
   copyFileSync(file, join("instalador", name));
   assets.push(join("instalador", name));
   if (!existsSync(file + ".sig")) continue; // Sin firma no se ofrece como actualización.
@@ -70,5 +75,5 @@ if (exists) {
 } else {
   const body = `${notes}\n\nIncluye FFmpeg, yt-dlp y Deno. Licencias y código fuente: https://github.com/${REPO}/blob/${tag}/AVISOS.md`;
   execFileSync("gh", ["release", "create", tag, ...assets, "instalador/latest.json", "--repo", REPO,
-    "--target", out("git", "rev-parse", "HEAD"), "--title", `Urraca ${version}`, "--notes", body], { stdio: "inherit" });
+    "--target", out("git", "rev-parse", "HEAD"), "--title", `GZ Downloader ${version}`, "--notes", body], { stdio: "inherit" });
 }

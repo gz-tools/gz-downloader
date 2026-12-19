@@ -36,7 +36,7 @@ fn progreso_combinado() {
 
 #[test]
 fn entregar_no_pisa_archivos() {
-    let base = std::env::temp_dir().join(format!("urraca-entrega-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gzdl-entrega-{}", std::process::id()));
     let (tmp, dir) = (base.join("tmp"), base.join("destino"));
     std::fs::create_dir_all(&tmp).unwrap();
     for (n, want) in [(1, "v1.5 [x].mp4"), (2, "v1.5 [x] (2).mp4")] {
@@ -56,7 +56,7 @@ fn entregar_no_pisa_archivos() {
 fn descargas_reales() {
     let t = Tools::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("bin"));
     let url = std::env::var("TEST_URL").expect("TEST_URL");
-    let base = std::env::temp_dir().join("urraca-test");
+    let base = std::env::temp_dir().join("gzdl-test");
     let _ = std::fs::remove_dir_all(&base);
     let mut cases: Vec<(&str, Options)> =
         ["mp4", "mkv", "mp3", "m4a", "opus", "ogg"].iter().map(|f| (*f, opts(f))).collect();
@@ -102,7 +102,7 @@ fn extras_reales() {
     let url = std::env::var("CHAPTERS_URL").expect("CHAPTERS_URL");
     let p = t.probe(&url).unwrap();
     println!("capítulos={} láminas={:?}", p.chapters, p.storyboard.map(|s| (s.sheets.len(), s.width, s.fps)));
-    let base = std::env::temp_dir().join("urraca-extras");
+    let base = std::env::temp_dir().join("gzdl-extras");
     let _ = std::fs::remove_dir_all(&base);
     let mut failed = 0;
     for (i, f) in ["mp3", "opus", "m4a", "ogg", "mp4"].iter().enumerate() {

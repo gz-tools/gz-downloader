@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn solo_lo_nuevo_y_una_vez() {
-        let file = std::env::temp_dir().join(format!("urraca-sigue-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("gzdl-sigue-{}.json", std::process::id()));
         let sent = Arc::new(Mutex::new(vec![]));
         let log = sent.clone();
         let tools = Tools::new(PathBuf::new());

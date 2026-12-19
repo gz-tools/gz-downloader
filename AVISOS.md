@@ -1,6 +1,6 @@
 # Software de terceros incluido en los instaladores
 
-Urraca ejecuta estos programas como procesos independientes, sin modificarlos:
+GZ Downloader ejecuta estos programas como procesos independientes, sin modificarlos:
 
 | Programa | Licencia | Código fuente |
 | --- | --- | --- |

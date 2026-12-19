@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Descarga a src-tauri/bin/ los programas que Urraca incluye en Linux (x86_64), y a src-tauri/lib/
+# Descarga a src-tauri/bin/ los programas que GZ Downloader incluye en Linux (x86_64), y a src-tauri/lib/
 # las bibliotecas que comparten ffmpeg y ffprobe, comprobando su suma SHA-256. Uso: ./scripts/binarios-linux.sh
 set -euo pipefail
 command -v patchelf >/dev/null || { echo "Falta patchelf (sudo pacman -S patchelf / apt install patchelf)"; exit 1; }

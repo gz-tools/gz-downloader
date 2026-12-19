@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Urraca",
+  "productName": "GZ Downloader",
   "version": "0.5.0",
-  "mainBinaryName": "Urraca",
+  "mainBinaryName": "gz-downloader",
   "identifier": "local.urraca.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Urraca",
+        "title": "GZ Downloader",
         "width": 1000,
         "height": 760,
         "minWidth": 640,
@@ -71,7 +71,7 @@
     "deep-link": {
       "desktop": {
         "schemes": [
-          "urraca"
+          "gzdownloader"
         ]
       }
     }

@@ -7,7 +7,7 @@
       "lib/*": "lib/"
     },
     "shortDescription": "Descargador de vídeo y audio",
-    "longDescription": "Como la urraca, se lleva al nido lo que brilla: descarga vídeo (MP4, MKV) y audio (MP3, M4A, OGG, OPUS).",
+    "longDescription": "Descarga vídeo (MP4, MKV) y audio (MP3, M4A, OGG, OPUS) de vídeos, listas y canales, con yt-dlp y FFmpeg.",
     "linux": {
       "appimage": {
         "bundleMediaFramework": true

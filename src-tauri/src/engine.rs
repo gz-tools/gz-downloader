@@ -426,7 +426,7 @@ impl Tools {
             use std::os::unix::process::CommandExt;
             // Grupo propio, para matar también a ffmpeg y deno al pausar o cancelar.
             c.process_group(0);
-            // Si Urraca muere de golpe, yt-dlp también. El hilo que lo lanza espera a que
+            // Si la app muere de golpe, yt-dlp también. El hilo que lo lanza espera a que
             // termine, así que vive tanto como él (la señal se ata al hilo, no al proceso).
             #[cfg(target_os = "linux")]
             // SAFETY: entre fork y exec solo se llama a prctl, que es async-signal-safe.

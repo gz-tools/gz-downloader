@@ -131,7 +131,7 @@ function show(p: Probe) {
     const b = el("button", "follow", on ? "Ya la sigues" : "Seguir");
     b.type = "button";
     b.disabled = on;
-    b.title = "Urraca la revisa cada hora y te avisa de lo nuevo";
+    b.title = "Se revisa cada hora y te avisa de lo nuevo";
     b.onclick = () => follow(b);
     info.append(b);
   }
@@ -736,13 +736,13 @@ prefs.dir ??= await invoke<string | null>("default_dir");
 showDir();
 showVersion().catch((e) => notice(String(e)));
 
-// ---------- Versiones nuevas de Urraca ----------
+// ---------- Versiones nuevas ----------
 
 async function checkUpdate() {
   // Sin internet o sin GitHub no pasa nada: se vuelve a mirar más tarde.
   const version = await invoke<string | null>("check_update").catch(() => null);
   if (!version || $<HTMLButtonElement>("update-go").disabled) return;
-  $("update-text").textContent = `Hay una Urraca nueva: la ${version}.`;
+  $("update-text").textContent = `Hay una versión nueva de GZ Downloader: la ${version}.`;
   $("update").hidden = false;
 }
 
@@ -762,7 +762,7 @@ listen<number | null>("update", (e) => {
   if (e.payload == null) return;
   $("update-text").textContent = e.payload < 1
     ? `Descargando la versión nueva: ${Math.floor(e.payload * 100)} %`
-    : "Instalando. Urraca se cerrará y volverá a abrirse.";
+    : "Instalando. GZ Downloader se cerrará y volverá a abrirse.";
 });
 inbox();
 sniff();
