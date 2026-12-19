@@ -58,7 +58,12 @@ struct Job {
     /// Hay un hilo a cargo. Sigue a true un instante tras pausar, hasta que muere el proceso.
     active: bool,
     kill: Option<KillHandle>,
+    /// Reintentos automáticos tras un 403 desde el último arranque a mano.
+    retries: u8,
 }
+
+/// Cuántas veces se reintenta sola una descarga rechazada con 403.
+const AUTO_RETRIES: u8 = 3;
 
 struct Inner {
     jobs: Vec<Job>,
@@ -132,7 +137,7 @@ impl Queue {
                 if live(view.status) {
                     view.status = Status::Queued;
                 }
-                Job { view, options, dir, active: false, kill: None }
+                Job { view, options, dir, active: false, kill: None, retries: 0 }
             })
             .collect();
         let next_id = jobs.iter().map(|j| j.view.id).max().unwrap_or(0) + 1;
@@ -235,6 +240,7 @@ impl Queue {
                     dir: dir.clone(),
                     active: false,
                     kill: None,
+                    retries: 0,
                 });
             }
             self.save(&q.jobs);
@@ -280,6 +286,7 @@ impl Queue {
             if matches!(j.view.status, Status::Paused | Status::Error) {
                 j.view.status = Status::Queued;
                 j.view.error = None;
+                j.retries = 0;
                 (self.emit)(&j.view);
             }
         });
@@ -380,6 +387,13 @@ impl Queue {
                     j.view.fraction = Some(1.0);
                     j.view.bytes = Some(size(&f) as f64);
                     j.view.file = Some(f);
+                }
+                // Lo mismo que pulsar «Reintentar»: vuelve a la cola, yt-dlp pide enlaces
+                // nuevos y sigue desde lo ya bajado.
+                Err(e) if e == engine::FORBIDDEN && j.retries < AUTO_RETRIES => {
+                    j.retries += 1;
+                    j.view.status = Status::Queued;
+                    j.view.error = None;
                 }
                 Err(e) => {
                     j.view.status = Status::Error;

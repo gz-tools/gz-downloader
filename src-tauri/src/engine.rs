@@ -602,6 +602,9 @@ fn to_item(v: &Value) -> Item {
     }
 }
 
+/// El 403 de YouTube suele ser un enlace caducado: la cola lo reintenta sola.
+pub const FORBIDDEN: &str = "El sitio ha rechazado la descarga (403). Actualiza el motor y reintenta.";
+
 /// Traduce los errores habituales; el resto se muestra tal cual.
 pub fn explain(stderr: &str) -> String {
     let line =
@@ -625,7 +628,7 @@ pub fn explain(stderr: &str) -> String {
     } else if has(&["permission denied", "errno 13"]) {
         "No se puede escribir en la carpeta de destino."
     } else if has(&["403"]) {
-        "El sitio ha rechazado la descarga (403). Actualiza el motor y reintenta."
+        FORBIDDEN
     } else if has(&["unsupported url"]) {
         "Ese sitio o enlace no está soportado."
     } else if has(&["unavailable", "not available"]) {

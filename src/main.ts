@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { $, clock, cover, el, seconds, size } from "./dom";
 import { peek, strip, type Storyboard } from "./filmstrip";
@@ -738,13 +739,40 @@ showVersion().catch((e) => notice(String(e)));
 
 // ---------- Versiones nuevas ----------
 
-async function checkUpdate() {
-  // Sin internet o sin GitHub no pasa nada: se vuelve a mirar más tarde.
-  const version = await invoke<string | null>("check_update").catch(() => null);
-  if (!version || $<HTMLButtonElement>("update-go").disabled) return;
+function offerUpdate(version: string) {
+  if ($<HTMLButtonElement>("update-go").disabled) return;
   $("update-text").textContent = `Hay una versión nueva de GZ Downloader: la ${version}.`;
   $("update").hidden = false;
 }
+
+async function checkUpdate() {
+  // Sin internet o sin GitHub no pasa nada: se vuelve a mirar más tarde.
+  const version = await invoke<string | null>("check_update").catch(() => null);
+  if (version) offerUpdate(version);
+}
+
+getVersion().then((v) => ($("app-version").textContent = `GZ Downloader ${v}`)).catch(() => {});
+$("app-check").onclick = async () => {
+  const b = $<HTMLButtonElement>("app-check");
+  b.disabled = true;
+  b.textContent = "Buscando…";
+  notice();
+  try {
+    const version = await invoke<string | null>("check_update");
+    if (version) {
+      $<HTMLDialogElement>("settings").close();
+      offerUpdate(version);
+      b.textContent = "Buscar actualizaciones";
+    } else {
+      b.textContent = "Ya tienes la última";
+      setTimeout(() => (b.textContent = "Buscar actualizaciones"), 2500);
+    }
+  } catch (e) {
+    notice(`No se pudo comprobar si hay versión nueva: ${e}`);
+    b.textContent = "Buscar actualizaciones";
+  }
+  b.disabled = false;
+};
 
 $("update-go").onclick = async () => {
   const b = $<HTMLButtonElement>("update-go"), text = $("update-text").textContent!;
