@@ -4,22 +4,60 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
+#[cfg(windows)]
 use std::os::windows::{io::AsRawHandle, process::CommandExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Tope de elementos que se leen de una lista (las "mix" de YouTube son infinitas).
 const MAX_ENTRIES: u32 = 1000;
+const EXE: &str = std::env::consts::EXE_SUFFIX;
 
 /// Al soltarlo, Windows mata yt-dlp y todos sus hijos (ffmpeg, deno).
+#[cfg(windows)]
 pub struct KillHandle(#[allow(dead_code)] win32job::Job);
 // SAFETY: solo envuelve un HANDLE del kernel, utilizable desde cualquier hilo.
+#[cfg(windows)]
 unsafe impl Send for KillHandle {}
+
+/// Al soltarlo, mata el grupo de procesos de yt-dlp: él y todos sus hijos (ffmpeg, deno).
+#[cfg(unix)]
+pub struct KillHandle(i32);
+#[cfg(unix)]
+impl Drop for KillHandle {
+    fn drop(&mut self) {
+        // SAFETY: kill no toca memoria; un pid negativo es el grupo entero.
+        unsafe { libc::kill(-self.0, libc::SIGKILL) };
+    }
+}
+
+/// Sin ventana de consola (Windows) y en su propio grupo de procesos (Linux).
+fn quiet(c: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    c.stdin(Stdio::null())
+}
+
+#[cfg(windows)]
+fn guard(child: &Child) -> std::io::Result<KillHandle> {
+    let mut info = win32job::ExtendedLimitInfo::new();
+    info.limit_kill_on_job_close();
+    let job = win32job::Job::create_with_limit_info(&info).map_err(std::io::Error::other)?;
+    job.assign_process(child.as_raw_handle() as _).map_err(std::io::Error::other)?;
+    Ok(KillHandle(job))
+}
+
+#[cfg(unix)]
+fn guard(child: &Child) -> std::io::Result<KillHandle> {
+    Ok(KillHandle(child.id() as i32))
+}
 
 #[derive(Clone)]
 pub struct Tools {
+    /// Programas incluidos con la app (ffmpeg, ffprobe, deno; yt-dlp en Windows).
     pub bin: PathBuf,
+    /// yt-dlp. En Linux es una copia en la carpeta de datos, para que pueda actualizarse.
+    pub engine: PathBuf,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -156,17 +194,33 @@ pub fn safe_folder(name: &str) -> String {
 }
 
 impl Tools {
+    pub fn new(bin: PathBuf) -> Self {
+        let mut t = Tools { bin, engine: PathBuf::new() };
+        t.engine = t.tool("yt-dlp");
+        t
+    }
+
+    /// El incluido con la app; si no está (p. ej. un paquete de distribución), el del sistema.
+    pub fn bundled(&self, name: &str) -> Option<PathBuf> {
+        Some(self.bin.join(format!("{name}{EXE}"))).filter(|p| p.is_file())
+    }
+
+    pub fn tool(&self, name: &str) -> PathBuf {
+        self.bundled(name).unwrap_or_else(|| format!("{name}{EXE}").into())
+    }
+
     fn command(&self) -> Command {
-        let mut c = Command::new(self.bin.join("yt-dlp.exe"));
-        let mut deno = OsString::from("deno:");
-        deno.push(self.bin.join("deno.exe"));
-        c.args(["--ignore-config", "--encoding", "utf-8", "--color", "never"])
-            .arg("--js-runtimes")
-            .arg(deno)
-            .arg("--ffmpeg-location")
-            .arg(&self.bin)
-            .stdin(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW);
+        let mut c = Command::new(&self.engine);
+        let mut deno = OsString::from("deno");
+        if let Some(d) = self.bundled("deno") {
+            deno.push(":");
+            deno.push(d);
+        }
+        c.args(["--ignore-config", "--encoding", "utf-8", "--color", "never"]).arg("--js-runtimes").arg(deno);
+        if self.bundled("ffmpeg").is_some() {
+            c.arg("--ffmpeg-location").arg(&self.bin);
+        }
+        quiet(&mut c);
         c
     }
 
@@ -317,7 +371,7 @@ impl Tools {
             let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let (Some((track, title)), Some(ext)) = (name.split_once(' '), f.extension()) else { continue };
             let out = parts.with_file_name("pista").with_extension(ext);
-            let mut c = Command::new(self.bin.join("ffmpeg.exe"));
+            let mut c = Command::new(self.tool("ffmpeg"));
             c.args(["-v", "error", "-y", "-i"]).arg(&f).args(["-map", "0", "-map", "-0:d?", "-c", "copy"]);
             for (k, v) in [("title", title), ("track", track.trim_start_matches('0')), ("album", album)] {
                 // OGG y OPUS guardan las etiquetas en la pista de audio; el resto, en el archivo.
@@ -327,7 +381,7 @@ impl Tools {
                     }
                 }
             }
-            let ok = c.arg(&out).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).status();
+            let ok = quiet(c.arg(&out)).status();
             if ok.is_ok_and(|s| s.success()) {
                 let _ = std::fs::rename(&out, &f);
             }
@@ -339,13 +393,9 @@ impl Tools {
         if !o.is_video() || o.subs.is_empty() {
             return None;
         }
-        let out = Command::new(self.bin.join("ffprobe.exe"))
-            .args(["-v", "error", "-select_streams", "s", "-show_entries", "stream_tags=language", "-of", "csv=p=0"])
-            .arg(file)
-            .stdin(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()?;
+        let mut c = Command::new(self.tool("ffprobe"));
+        c.args(["-v", "error", "-select_streams", "s", "-show_entries", "stream_tags=language", "-of", "csv=p=0"]);
+        let out = quiet(c.arg(file)).output().ok()?;
         let found = String::from_utf8_lossy(&out.stdout).into_owned();
         let missing: Vec<&str> = [("es", "spa", "español"), ("en", "eng", "inglés")]
             .iter()
@@ -369,21 +419,28 @@ impl Tools {
         mut on_event: impl FnMut(Event),
     ) -> Result<(PathBuf, Option<String>), String> {
         check_url(url)?;
-        let mut child = self
-            .command()
-            .args(self.args(o, tmp))
-            .args(["--", url])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("No se pudo iniciar yt-dlp: {e}"))?;
+        let mut c = self.command();
+        c.args(self.args(o, tmp)).args(["--", url]).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Grupo propio, para matar también a ffmpeg y deno al pausar o cancelar.
+            c.process_group(0);
+            // Si Urraca muere de golpe, yt-dlp también. El hilo que lo lanza espera a que
+            // termine, así que vive tanto como él (la señal se ata al hilo, no al proceso).
+            #[cfg(target_os = "linux")]
+            // SAFETY: entre fork y exec solo se llama a prctl, que es async-signal-safe.
+            unsafe {
+                c.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                    Ok(())
+                });
+            }
+        }
+        let mut child = c.spawn().map_err(|e| format!("No se pudo iniciar yt-dlp: {e}"))?;
 
-        let mut info = win32job::ExtendedLimitInfo::new();
-        info.limit_kill_on_job_close();
-        let job = win32job::Job::create_with_limit_info(&info)
-            .and_then(|j| j.assign_process(child.as_raw_handle() as _).map(|_| j));
-        match job {
-            Ok(j) => on_spawn(KillHandle(j)),
+        match guard(&child) {
+            Ok(k) => on_spawn(k),
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();

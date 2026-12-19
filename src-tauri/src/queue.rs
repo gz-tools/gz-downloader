@@ -181,6 +181,11 @@ impl Queue {
         self.inner.lock().unwrap().jobs.iter().any(|j| j.active)
     }
 
+    /// Al cerrar la app: corta los procesos sin tocar la cola, que se reanuda al volver.
+    pub fn kill_all(&self) {
+        self.inner.lock().unwrap().jobs.iter_mut().for_each(|j| j.kill = None);
+    }
+
     pub fn file(&self, id: u64) -> Option<PathBuf> {
         self.inner.lock().unwrap().jobs.iter().find(|j| j.view.id == id)?.view.file.clone()
     }

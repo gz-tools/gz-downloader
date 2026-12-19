@@ -174,7 +174,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("urraca-sigue-{}.json", std::process::id()));
         let sent = Arc::new(Mutex::new(vec![]));
         let log = sent.clone();
-        let tools = Tools { bin: PathBuf::new() };
+        let tools = Tools::new(PathBuf::new());
         let download: Download = Box::new(move |i, _, _| log.lock().unwrap().extend(i.into_iter().map(|i| i.url)));
         let f = Follows::new(file.clone(), tools.clone(), download, |_| {});
         f.add("lista".into(), "L".into(), Options::default(), PathBuf::new(), vec![item("a")]);

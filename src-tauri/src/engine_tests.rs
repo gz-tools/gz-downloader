@@ -54,7 +54,7 @@ fn entregar_no_pisa_archivos() {
 #[test]
 #[ignore]
 fn descargas_reales() {
-    let t = Tools { bin: Path::new(env!("CARGO_MANIFEST_DIR")).join("bin") };
+    let t = Tools::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("bin"));
     let url = std::env::var("TEST_URL").expect("TEST_URL");
     let base = std::env::temp_dir().join("urraca-test");
     let _ = std::fs::remove_dir_all(&base);
@@ -98,7 +98,7 @@ fn descargas_reales() {
 #[test]
 #[ignore]
 fn extras_reales() {
-    let t = Tools { bin: Path::new(env!("CARGO_MANIFEST_DIR")).join("bin") };
+    let t = Tools::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("bin"));
     let url = std::env::var("CHAPTERS_URL").expect("CHAPTERS_URL");
     let p = t.probe(&url).unwrap();
     println!("capítulos={} láminas={:?}", p.chapters, p.storyboard.map(|s| (s.sheets.len(), s.width, s.fps)));

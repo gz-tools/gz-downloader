@@ -4506,8 +4506,9 @@ dependencies = [
 
 [[package]]
 name = "urraca"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "tauri",

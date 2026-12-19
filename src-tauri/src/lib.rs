@@ -59,7 +59,7 @@ fn clipboard_link(app: AppHandle) -> Option<String> {
     (text.len() < 2000 && engine::check_url(text).is_ok()).then(|| text.to_string())
 }
 
-/// Aviso de Windows, solo si no estás mirando la ventana.
+/// Aviso del sistema, solo si no estás mirando la ventana.
 #[tauri::command]
 fn notify(app: AppHandle, title: String, body: String) {
     let looking = app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
@@ -132,6 +132,17 @@ fn play(app: AppHandle, q: Q, id: u64) -> Result<PathBuf, String> {
 #[tauri::command]
 fn extension_folder(app: AppHandle) -> Result<(), String> {
     let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("extension");
+    // Un AppImage se monta en una ruta distinta cada vez: el navegador perdería la extensión.
+    // Se copia a la carpeta de datos, que no cambia.
+    #[cfg(unix)]
+    let dir = {
+        let to = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("extension");
+        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        for f in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+            std::fs::copy(f.path(), to.join(f.file_name())).map_err(|e| e.to_string())?;
+        }
+        to
+    };
     app.opener().open_path(dir.to_string_lossy().trim_start_matches(r"\\?\"), None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -216,7 +227,8 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     Ok(update.map(|u| u.version))
 }
 
-/// Descarga la versión nueva, comprueba su firma y la instala. Windows cierra y reabre la app.
+/// Descarga la versión nueva, comprueba su firma y la instala. Windows cierra y reabre la app;
+/// en Linux se sustituye el AppImage y la app se reinicia sola.
 #[tauri::command]
 async fn install_update(app: AppHandle, q: Q<'_>) -> Result<(), String> {
     const BUSY: &str = "Espera a que terminen las descargas en curso, o páusalas.";
@@ -243,10 +255,18 @@ async fn install_update(app: AppHandle, q: Q<'_>) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Err(format!("Modo desarrollo: {} bytes con firma válida, sin instalar.", bytes.len()));
     }
-    update.install(bytes).map_err(|e| format!("No se pudo instalar la versión nueva: {e}"))
+    update.install(bytes).map_err(|e| format!("No se pudo instalar la versión nueva: {e}"))?;
+    #[cfg(not(windows))]
+    {
+        app.state::<Arc<Queue>>().kill_all();
+        app.restart();
+    }
+    #[allow(unreachable_code)]
+    Ok(())
 }
 
 /// Tiñe la barra de título con el verde de la cabecera (Windows 11; en el 10 no hace nada).
+#[cfg(windows)]
 fn tint_title_bar(app: &tauri::App) {
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
     let Some(hwnd) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) else { return };
@@ -254,6 +274,31 @@ fn tint_title_bar(app: &tauri::App) {
     for (attr, color) in [(DWMWA_CAPTION_COLOR, 0x00AE_CF58_u32), (DWMWA_TEXT_COLOR, 0x001D_2113)] {
         unsafe { DwmSetWindowAttribute(hwnd.0 as _, attr as u32, (&raw const color).cast(), 4) };
     }
+}
+
+/// En Linux Urraca vive en una carpeta de solo lectura (o dentro del AppImage), así que
+/// yt-dlp se copia a la de datos para que «Actualizar el motor» pueda sustituirlo.
+/// Cada versión de Urraca vuelve a poner el suyo, igual que el instalador de Windows.
+#[cfg(unix)]
+fn writable_engine(tools: &mut Tools, data: &std::path::Path, version: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(src) = tools.bundled("yt-dlp") else { return }; // Se usa el del sistema.
+    let dir = data.join("bin");
+    let (dst, stamp_file) = (dir.join("yt-dlp"), dir.join("incluido.txt"));
+    let stamp = format!("{version} {}", std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0));
+    let fresh = dst.is_file() && std::fs::read_to_string(&stamp_file).is_ok_and(|s| s == stamp);
+    if !fresh {
+        let tmp = dir.join("yt-dlp.nuevo");
+        let copied = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::copy(&src, &tmp))
+            .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)))
+            .and_then(|_| std::fs::rename(&tmp, &dst))
+            .and_then(|_| std::fs::write(&stamp_file, &stamp));
+        if copied.is_err() {
+            return; // Se queda el incluido: funciona, aunque no se pueda actualizar.
+        }
+    }
+    tools.engine = dst;
 }
 
 #[tauri::command]
@@ -286,9 +331,13 @@ pub fn run() {
             let res = res.to_str().and_then(|s| s.strip_prefix(r"\\?\")).map(PathBuf::from).unwrap_or(res);
             let data = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&data)?;
+            #[cfg(windows)]
             tint_title_bar(app);
+            #[allow(unused_mut)]
+            let mut tools = Tools::new(res.join("bin"));
+            #[cfg(unix)]
+            writable_engine(&mut tools, &data, &app.package_info().version.to_string());
             let handle = app.handle().clone();
-            let tools = Tools { bin: res.join("bin") };
             let queue = Queue::new(tools.clone(), data.join("en-curso"), data.join("nido.json"), move |v| {
                 let _ = handle.emit("job", v);
             });
@@ -308,6 +357,11 @@ pub fn run() {
                 }
             });
 
+            // Los paquetes .deb y .rpm registran urraca:// al instalarse; un AppImage, no.
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("APPIMAGE").is_some() || cfg!(debug_assertions) {
+                let _ = app.deep_link().register_all();
+            }
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 receive(app.handle(), &urls);
             }
@@ -321,8 +375,14 @@ pub fn run() {
             extension_folder,
             default_dir, pick_dir
         ])
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar la aplicación");
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar la aplicación")
+        .run(|app, e| {
+            // En Windows ya lo hace el sistema al cerrar los Job Objects.
+            if let tauri::RunEvent::Exit = e {
+                app.state::<Arc<Queue>>().kill_all();
+            }
+        });
 }
 
 #[cfg(test)]

@@ -8,3 +8,8 @@
 
 # Binarios incluidos en el instalador (ver README)
 /bin/*.exe
+/bin/yt-dlp
+/bin/deno
+/bin/ffmpeg
+/bin/ffprobe
+/lib/

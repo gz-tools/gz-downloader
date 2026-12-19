@@ -1,4 +1,4 @@
-// Abre urraca://, y Windows se lo entrega a la app. No se envía nada a ningún servidor.
+// Abre urraca://, y el sistema (Windows o Linux) se lo entrega a la app. No se envía nada a ningún servidor.
 const send = (tab, link) => {
   if (/^https?:/.test(link ?? "")) chrome.tabs.update(tab.id, { url: "urraca://get?url=" + encodeURIComponent(link) });
 };
