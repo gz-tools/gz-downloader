@@ -46,12 +46,13 @@ input::placeholder { color: var(--muted); opacity: 1; }
 input[type="checkbox"] { accent-color: var(--mark); width: 18px; height: 18px; margin: 0; flex: none; }
 
 /* ---------- Cabecera: la urraca posada en el buscador ---------- */
-header { background: var(--leaf); color: var(--ink); padding: 14px var(--pad) 22px; display: grid; align-items: center; }
+header { background: var(--leaf); color: var(--ink); padding: 24px var(--pad) 22px; display: grid; align-items: center; }
 header :focus-visible { outline-color: var(--ink); }
 .stage { width: 100%; max-width: 1080px; margin-inline: auto; }
-.perch { display: flex; align-items: flex-end; gap: 14px; padding-left: 18px; }
-#bird { width: 104px; flex: none; display: block; overflow: visible; margin-bottom: -1px; }
-#voice { font-size: 28px; line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; padding-bottom: 20px; text-wrap: balance; }
+.perch { display: flex; align-items: flex-end; gap: 18px; padding-left: 10px; }
+/* Solo su sitio: la urraca se dibuja encima de todo (.magpie) y viene a posarse aquí. */
+#bird { width: 168px; aspect-ratio: 502 / 361; flex: none; margin-bottom: -1px; }
+#voice { font-size: 34px; line-height: 1.05; font-weight: 800; letter-spacing: -0.02em; padding-bottom: 20px; text-wrap: balance; }
 #search { display: flex; background: #fff; border-radius: 16px; padding: 7px; }
 #search:focus-within { outline: 3px solid var(--ink); }
 #search input {
@@ -66,22 +67,13 @@ header :focus-visible { outline-color: var(--ink); }
 .rest { grid-template-rows: minmax(0, 1fr) 0 auto auto auto; }
 .rest main { visibility: hidden; }
 .rest header { padding-bottom: 7vh; }
-.rest .stage { max-width: 860px; }
-.rest #bird { width: clamp(190px, 30vw, 300px); }
-.rest .perch { gap: 22px; padding-left: 26px; }
+.rest .stage { max-width: 920px; }
+.rest #bird { width: min(48vw, 70vh, 490px); }
+.rest .perch { gap: 46px; padding-left: 0; }
 .rest #voice { font-size: clamp(42px, 7.2vw, 76px); line-height: 0.95; letter-spacing: -0.035em; padding-bottom: 46px; }
 .rest #search input { min-height: 58px; font-size: 21px; }
 .rest #go { min-width: 136px; font-size: 19px; }
 .rest #tip { display: block; margin-top: 16px; padding-left: 4px; font-size: 17px; }
-
-.bird { transform-origin: 283px 438px; transition: transform 320ms var(--ease-out); }
-#pupil { transition: transform 160ms ease-out; }
-.lid { transform-origin: 306px 139px; transform: scaleY(0); animation: blink 5.2s infinite; }
-@keyframes blink { 0%, 95%, 100% { transform: scaleY(0); } 97% { transform: scaleY(2); } }
-.searching .bird { animation: peck 620ms var(--ease-out) infinite; }
-@keyframes peck { 0%, 55%, 100% { transform: rotate(0); } 28% { transform: rotate(19deg); } }
-.happy .bird { animation: hop 460ms var(--ease-out) 2; }
-@keyframes hop { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-34px) rotate(-5deg); } }
 
 /* ---------- Contenido ---------- */
 main { overflow-y: auto; scrollbar-gutter: stable; padding: 28px calc(var(--pad) - 8px) 40px var(--pad); }
@@ -193,7 +185,6 @@ main { scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
 footer { background: #0b1512; }
 @media (max-height: 640px) {
   .rest #voice { font-size: clamp(36px, 6vw, 52px); padding-bottom: 32px; }
-  .rest #bird { width: clamp(150px, 24vw, 200px); }
   .rest header { padding-bottom: 3vh; }
 }
 
@@ -253,20 +244,17 @@ dialog::backdrop { background: rgb(11 21 18 / 0.7); }
 #cinema h2 { font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cinema video { display: block; width: 100%; max-height: calc(100vh - 190px); border-radius: 10px; background: #000; }
 
-/* ---------- El vuelo y los humores de la urraca ---------- */
-.flight { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; will-change: transform; }
-.flight img { position: absolute; width: 150px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; }
-.flight svg { position: absolute; width: 112px; left: 18px; top: -84px; overflow: visible; animation: flap 170ms ease-in-out infinite alternate; }
-.flight svg.left { scale: -1 1; }
-@keyframes flap { from { transform: rotate(-9deg) translateY(4px); } to { transform: rotate(7deg) translateY(-5px); } }
-
-.asleep .lid { animation: none; transform: scaleY(2); }
-.nap { opacity: 0; }
-.asleep .nap { opacity: 1; }
-.asleep .bird { animation: breathe 2.6s ease-in-out infinite alternate; }
-@keyframes breathe { from { transform: scaleY(1); } to { transform: scaleY(0.965); } }
-.nervous .bird { animation: shiver 110ms linear infinite alternate; }
-@keyframes shiver { from { transform: translateX(-5px) rotate(-2deg); } to { transform: translateX(5px) rotate(2deg); } }
+/* ---------- La urraca: la mueve magpie.ts ---------- */
+.magpie { position: fixed; z-index: 30; left: 0; top: 0; width: 502px; height: 361px; overflow: visible; transform-origin: 0 0; pointer-events: none; }
+.magpie:not(.flying) { pointer-events: visiblePainted; }
+.loot { position: fixed; z-index: 29; left: 0; top: 0; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; transform-origin: 50% 0; pointer-events: none; }
+.puff { position: fixed; z-index: 28; left: 0; top: 0; pointer-events: none; font: 800 30px/1 "Gabarito Variable", sans-serif; color: var(--ink); }
+.puff svg { display: block; margin: -7px 0 0 -20px; }
+.puff.spark { width: 5px; height: 17px; border-radius: 3px; background: var(--ink); }
+/* De noche el fondo es del color de sus plumas: un borde verde la separa al volar. */
+@media (prefers-color-scheme: dark) {
+  .magpie.flying { filter: drop-shadow(0 0 2px #58cfae) drop-shadow(0 0 1px #58cfae); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
