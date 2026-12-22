@@ -3,7 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { $, clock, cover, el, seconds, size } from "./dom";
 import { peek, strip, type Storyboard } from "./filmstrip";
-import { carry, naps } from "./flight";
+import { carry, cheer, feel, fright, play as gesture, say, watch, type Mood } from "./magpie";
 
 type Item = { url: string; title: string; channel?: string; duration?: number; thumbnail?: string };
 type Probe = { isList: boolean; title: string; heights: number[]; items: Item[]; listUrl?: string; chapters: number; storyboard?: Storyboard };
@@ -294,14 +294,18 @@ async function download() {
     if (len && start >= len) return notice(`El vídeo solo dura ${clock(len)}.`);
     clip = { start, end, exact: $("exact").checked };
   }
+  const pic = $("summary").querySelector<HTMLElement>(".cover");
+  if (pic) pickup = pic.getBoundingClientRect();
   try {
     await invoke("add", { items, options: options(clip), dir: prefs.dir, folder: (current.isList && current.title) || null });
     notice();
     $("panel").hidden = true;
+    tempted = false;
     $("url").value = "";
     $("url").focus();
     refresh();
   } catch (e) {
+    pickup = null;
     notice(String(e));
   }
 }
@@ -311,6 +315,8 @@ async function download() {
 type Row = { li: HTMLLIElement; pic: HTMLElement; status: HTMLElement; pct: HTMLElement; actions: HTMLElement; last?: Status };
 const rows = new Map<number, Row>();
 const jobs = new Map<number, Job>();
+/** Dónde estaba la portada de la ficha al pulsar Descargar: de ahí la coge la urraca. */
+let pickup: DOMRect | null = null;
 
 function describe(j: Job) {
   switch (j.status) {
@@ -502,7 +508,7 @@ function render(j: Job) {
     if (j.status === "done") batch = { ...batch, done: batch.done + 1, last: j.title };
     if (j.status === "error") {
       batch.failed++;
-      flutter();
+      fright();
     }
     settle();
   }
@@ -514,8 +520,9 @@ function render(j: Job) {
       const pic = tile(j);
       refresh();
       if (before) {
-        cheer();
-        if (from) carry(j.thumbnail, from, pic);
+        // Primero la lleva al nido y luego lo celebra.
+        if (from) carry(j.thumbnail, from, pic).then(cheer);
+        else cheer();
       }
     } else {
       jobs.delete(j.id);
@@ -532,6 +539,12 @@ function render(j: Job) {
     li.append(r.pic, info, side);
     $("jobs").append(li);
     rows.set(j.id, r);
+    if (pickup) {
+      const from = pickup;
+      pickup = null;
+      $("flying").hidden = false;
+      carry(j.thumbnail, from, r.pic, false);
+    }
   }
   const started = j.bytes != null;
   const blind = j.status === "processing" || (j.status === "running" && started && j.fraction == null);
@@ -558,48 +571,60 @@ function render(j: Job) {
 
 // ---------- La urraca ----------
 
-/** Lo que dice la urraca: resume siempre el estado de la app. */
-function voice() {
+let asleep = false, tempted = false;
+
+/** Lo que dice y cómo está la urraca: resume siempre el estado de la app. */
+function voice(): [string, Mood] {
   const n = (...s: Status[]) => [...jobs.values()].filter((j) => s.includes(j.status)).length;
   const busy = n("running", "processing", "queued");
-  if (document.body.classList.contains("dropping")) return "¡Suéltalo aquí!";
-  if (searching) return "A ver qué es esto…";
-  if (!$("panel").hidden) return current?.isList ? "¿Cuáles nos llevamos?" : "¿Cómo lo quieres?";
-  if (busy) return busy === 1 ? "Voy a por ello" : `Voy a por ${busy} cosas`;
-  if (n("error")) return "Algo se me ha caído";
-  if (n("paused")) return "Aquí espero";
-  return "¿Qué nos llevamos hoy?";
+  if (document.body.classList.contains("dropping")) return ["¡Suéltalo aquí!", "catching"];
+  if (searching) return ["A ver qué es esto…", "searching"];
+  if (!$("panel").hidden) return [current?.isList ? "¿Cuáles nos llevamos?" : "¿Cómo lo quieres?", tempted ? "eager" : "curious"];
+  if (busy) return [busy === 1 ? "Voy a por ello" : `Voy a por ${busy} cosas`, "working"];
+  if (n("error")) return ["Algo se me ha caído", "sad"];
+  if (n("paused")) return ["Aquí espero", "waiting"];
+  return ["¿Qué nos llevamos hoy?", "idle"];
 }
 
 function refresh() {
-  const text = voice();
-  if ($("voice").textContent !== text) $("voice").textContent = text;
+  const [text, mood] = voice();
+  feel(asleep ? "asleep" : mood);
+  if ($("voice").textContent !== text) {
+    $("voice").textContent = text;
+    say();
+  }
   const done = [...jobs.values()].some((j) => j.status === "done");
   $("flying").hidden = rows.size === 0;
   $("nest").hidden = !done;
-  document.body.classList.toggle("searching", searching);
   document.body.classList.toggle("rest", $("panel").hidden && jobs.size === 0 && following.length === 0);
   $("following").hidden = following.length === 0;
 }
 
-function cheer() {
-  document.body.classList.add("happy");
+// Se duerme tras un minuto sin que nadie toque nada; cualquier gesto la despierta.
+let nap = 0;
+function wake() {
+  if (asleep) {
+    asleep = false;
+    refresh();
+    gesture("stretch");
+  }
+  clearTimeout(nap);
+  nap = window.setTimeout(() => {
+    if (searching || busy().length) return wake();
+    asleep = true;
+    refresh();
+  }, 60_000);
 }
-function flutter() {
-  document.body.classList.add("nervous");
-  setTimeout(() => document.body.classList.remove("nervous"), 1400);
-}
-$("bird").addEventListener("animationend", (e) => {
-  if (e.animationName === "hop") document.body.classList.remove("happy");
-});
+for (const e of ["pointermove", "pointerdown", "keydown", "wheel", "focus"]) addEventListener(e, wake, { passive: true });
 
-// Sigue el ratón con la mirada.
-document.addEventListener("pointermove", (e) => {
-  const b = $("bird").getBoundingClientRect();
-  const x = e.clientX - (b.left + b.width * 0.6), y = e.clientY - (b.top + b.height * 0.24), d = Math.hypot(x, y) || 1;
-  const k = Math.min(1, d / 120) * 11;
-  $("pupil").style.transform = `translate(${(x / d) * k - 5}px, ${(y / d) * k}px)`;
+// Se le van los ojos detrás de lo que escribes y se prepara al acercarte a Descargar.
+$("url").addEventListener("input", () => {
+  const b = $("url").getBoundingClientRect();
+  watch(b.left + Math.min(b.width, 30 + $("url").value.length * 10), b.top + b.height / 2);
 });
+for (const [e, on] of [["pointerenter", true], ["pointerleave", false]] as const) {
+  $("download").addEventListener(e, () => { tempted = on; refresh(); });
+}
 
 // ---------- Arranque ----------
 
@@ -674,11 +699,12 @@ function dropping(on: boolean) {
   document.body.classList.toggle("dropping", on);
   refresh();
 }
-document.addEventListener("dragover", (e) => { e.preventDefault(); dropping(true); });
+document.addEventListener("dragover", (e) => { e.preventDefault(); dropping(true); watch(e.clientX, e.clientY); });
 document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) dropping(false); });
 document.addEventListener("drop", (e) => {
   e.preventDefault();
   dropping(false);
+  gesture("gulp");
   const d = e.dataTransfer!;
   if (!take(d.getData("text/uri-list") || d.getData("text/plain"))) notice("Eso no es un enlace. Arrástralo desde el navegador.");
 });
@@ -724,7 +750,7 @@ for (const [id, start] of [["clipboard", false], ["notify", true]] as const) {
   $(id).onchange = () => save(id, $(id).checked);
 }
 for (const id of ["from", "to"]) $(id).onchange = () => { $("peek").hidden = true; };
-naps(() => searching || busy().length > 0);
+wake();
 
 await listen<Job>("job", (e) => render(e.payload));
 await listen<Follow[]>("follows", (e) => renderFollows(e.payload));
