@@ -1,6 +1,6 @@
 [package]
 name = "gz-downloader"
-version = "0.5.2"
+version = "0.6.0"
 description = "GZ Downloader: descargador de vídeo y audio"
 authors = []
 edition = "2024"

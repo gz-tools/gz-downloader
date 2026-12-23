@@ -1,0 +1,11 @@
+{
+  "description": {
+    "message": "Sends the video, playlist or channel you're watching to GZ Downloader."
+  },
+  "download": {
+    "message": "Download with GZ Downloader"
+  },
+  "button": {
+    "message": "Download with GZ"
+  }
+}

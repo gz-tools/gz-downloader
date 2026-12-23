@@ -1,3 +1,5 @@
+import { lang } from "./i18n";
+
 export const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") {
@@ -32,7 +34,7 @@ export function clock(s?: number | null) {
 
 export function size(b?: number | null) {
   if (b == null) return "";
-  const n = new Intl.NumberFormat("es", { maximumFractionDigits: 1 });
+  const n = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 });
   return b >= 1e9 ? `${n.format(b / 1e9)} GB` : b >= 1e6 ? `${n.format(b / 1e6)} MB` : `${n.format(b / 1e3)} kB`;
 }
 
