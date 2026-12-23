@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const REPO = "gontzi/gz-downloader";
+const REPO = "gz-tools/gz-downloader";
 const notes = process.argv[2];
 if (!notes) throw new Error('Falta el resumen de cambios: npm run publicar -- "Qué cambia"');
 const out = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
