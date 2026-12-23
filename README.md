@@ -4,7 +4,17 @@ App de escritorio para Windows y Linux (Rust + Tauri) que descarga vídeo (MP4, 
 de vídeos, listas y canales, con yt-dlp y FFmpeg. Antes se llamaba Urraca, y la urraca sigue de mascota.
 Úsala con contenido propio, libre o que tengas permiso para descargar.
 
-**Descargar:** [última versión](https://github.com/gontzi/gz-downloader/releases/latest). La app avisa cuando hay una nueva y se actualiza sola.
+<p align="center">
+  <img src="docs/urraca.gif" width="760" alt="La urraca entra volando, picotea el buscador hasta encontrar el vídeo y lleva su portada en el pico hasta el nido">
+</p>
+
+<p align="center">
+  <img src="docs/ficha.png" width="760" alt="La ficha de un vídeo: formato, calidad, subtítulos y el botón Descargar">
+</p>
+
+<p align="center"><sub>Vídeo de ejemplo: Big Buck Bunny, © Blender Foundation, CC BY 3.0.</sub></p>
+
+**Descargar:** [última versión](https://github.com/gz-tools/gz-downloader/releases/latest). La app avisa cuando hay una nueva y se actualiza sola.
 
 | Sistema | Archivo |
 | --- | --- |
