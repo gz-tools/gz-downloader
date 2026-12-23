@@ -87,6 +87,9 @@ pub struct Options {
     pub sponsor: bool,
     /// Igualar el volumen (solo MP3 y OGG, que ya se recodifican).
     pub normalize: bool,
+    /// "en" o, si no, español. Va en los nombres de archivo, así que se fija al añadir la
+    /// descarga: si cambiara a medias, yt-dlp no encontraría lo ya bajado.
+    pub lang: String,
 }
 
 /// Láminas de miniaturas que YouTube usa en su barra de progreso.
@@ -104,6 +107,18 @@ pub struct Storyboard {
 impl Options {
     pub fn is_video(&self) -> bool {
         matches!(self.format.as_str(), "mp4" | "mkv")
+    }
+
+    pub fn text(&self, es: &'static str, en: &'static str) -> &'static str {
+        if self.lang == "en" { en } else { es }
+    }
+
+    fn levelled(&self) -> &'static str {
+        self.text(" volumen igualado", " volume levelled")
+    }
+
+    fn unsponsored(&self) -> &'static str {
+        self.text(" sin patrocinios", " no sponsors")
     }
 
     fn splits(&self) -> bool {
@@ -183,14 +198,14 @@ fn stamp(s: f64) -> String {
     }
 }
 
-pub fn safe_folder(name: &str) -> String {
+pub fn safe_folder(name: &str, fallback: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| if c.is_control() || r#"<>:"/\|?*%$"#.contains(c) { '_' } else { c })
         .take(100)
         .collect();
     let s = s.trim().trim_end_matches(['.', ' ']).to_string();
-    if s.is_empty() { "Lista".into() } else { s }
+    if s.is_empty() { fallback.into() } else { s }
 }
 
 impl Tools {
@@ -330,11 +345,11 @@ impl Tools {
         }
         if o.normalize && matches!(o.format.as_str(), "mp3" | "ogg") {
             add(&["--ppa", "ExtractAudio+ffmpeg_o:-af loudnorm=I=-14:TP=-1.5:LRA=11 -ar 48000"]);
-            tag.push_str(" volumen igualado");
+            tag.push_str(o.levelled());
         }
         if o.sponsor && o.clip.is_none() {
             add(&["--sponsorblock-remove", "sponsor"]);
-            tag.push_str(" sin patrocinios");
+            tag.push_str(o.unsponsored());
         }
         if o.splits() {
             add(&["--split-chapters", "-o", "chapter:capitulos/%(section_number)02d %(section_title).120B.%(ext)s"]);
@@ -349,10 +364,10 @@ impl Tools {
         if let Some(c) = &o.clip {
             let end = c.end.map(|e| e.to_string()).unwrap_or_else(|| "inf".into());
             add(&["--download-sections", &format!("*{}-{end}", c.start)]);
-            tag.push_str(&format!(" {}-{}", stamp(c.start), c.end.map(stamp).unwrap_or_else(|| "fin".into())));
+            tag.push_str(&format!(" {}-{}", stamp(c.start), c.end.map(stamp).unwrap_or_else(|| o.text("fin", "end").into())));
             if c.exact {
                 add(&["--force-keyframes-at-cuts"]);
-                tag.push_str(" exacto");
+                tag.push_str(o.text(" exacto", " exact"));
             }
         }
         add(&["-o", &format!("%(title).150B{tag} [%(id)s].%(ext)s")]);
@@ -363,10 +378,10 @@ impl Tools {
 
     /// Cada capítulo como pista de un disco: su título, su número y el vídeo como álbum.
     /// Si algo falla, el archivo se queda como estaba.
-    fn tag_parts(&self, parts: &Path, whole: &Path) {
+    fn tag_parts(&self, parts: &Path, whole: &Path, o: &Options) {
         let album = whole.file_stem().unwrap_or_default().to_string_lossy();
         let album = album.rsplit_once(" [").map_or(&*album, |(a, _)| a);
-        let album = album.trim_end_matches(" sin patrocinios").trim_end_matches(" volumen igualado");
+        let album = album.trim_end_matches(o.unsponsored()).trim_end_matches(o.levelled());
         for f in std::fs::read_dir(parts).into_iter().flatten().flatten().map(|e| e.path()) {
             let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let (Some((track, title)), Some(ext)) = (name.split_once(' '), f.extension()) else { continue };
@@ -479,7 +494,7 @@ impl Tools {
                 let (moved, warning) = match parts.is_dir() && o.splits() {
                     true => {
                         if o.metadata {
-                            self.tag_parts(&parts, &f);
+                            self.tag_parts(&parts, &f, o);
                         }
                         (deliver_parts(&parts, &f, dir), warning)
                     }
@@ -523,7 +538,7 @@ fn deliver(file: &Path, dir: &Path) -> std::io::Result<PathBuf> {
 fn deliver_parts(parts: &Path, whole: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     use std::fs;
     fs::create_dir_all(dir)?;
-    let stem = safe_folder(&whole.file_stem().unwrap_or_default().to_string_lossy());
+    let stem = safe_folder(&whole.file_stem().unwrap_or_default().to_string_lossy(), "_");
     let mut n = 1;
     let target = loop {
         let p = dir.join(if n == 1 { stem.clone() } else { format!("{stem} ({n})") });

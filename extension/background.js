@@ -6,6 +6,6 @@ const send = (tab, link) => {
 chrome.action.onClicked.addListener((tab) => send(tab, tab.url));
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({ id: "gzdownloader", title: "Descargar con GZ Downloader", contexts: ["link", "page", "video"] });
+  chrome.contextMenus.create({ id: "gzdownloader", title: chrome.i18n.getMessage("download"), contexts: ["link", "page", "video"] });
 });
 chrome.contextMenus.onClicked.addListener((info, tab) => send(tab, info.linkUrl ?? info.pageUrl));

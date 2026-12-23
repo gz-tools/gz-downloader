@@ -14,12 +14,25 @@ fn urls() {
 
 #[test]
 fn carpetas_y_validacion() {
-    assert_eq!(safe_folder("a/b: c?. "), "a_b_ c_");
-    assert_eq!(safe_folder(".."), "Lista");
+    assert_eq!(safe_folder("a/b: c?. ", "Lista"), "a_b_ c_");
+    assert_eq!(safe_folder("..", "Lista"), "Lista");
     let mut o = opts("mp4");
     o.clip = Some(Clip { start: 10.0, end: Some(5.0), exact: false });
     assert!(o.validate().is_err());
     assert!(opts("exe").validate().is_err());
+}
+
+#[test]
+fn nombres_en_su_idioma() {
+    let name = |lang: &str| {
+        let clip = Some(Clip { start: 5.0, end: None, exact: true });
+        let o = Options { lang: lang.into(), normalize: true, clip, ..opts("mp3") };
+        let args = Tools::new(PathBuf::new()).args(&o, Path::new("tmp"));
+        args.iter().map(|a| a.to_string_lossy().into_owned()).find(|a| a.starts_with("%(title)")).unwrap()
+    };
+    assert_eq!(name("en"), "%(title).150B volume levelled 0.05-end exact [%(id)s].%(ext)s");
+    // Las descargas guardadas por versiones anteriores no llevan idioma.
+    assert_eq!(name(""), "%(title).150B volumen igualado 0.05-fin exacto [%(id)s].%(ext)s");
 }
 
 #[test]

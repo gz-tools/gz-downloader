@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "GZ Downloader",
-  "version": "1.1",
-  "description": "Manda a GZ Downloader el vídeo, la lista o el canal que estás viendo.",
+  "version": "1.2",
+  "default_locale": "en",
+  "description": "__MSG_description__",
   "icons": { "128": "icon.png" },
-  "action": { "default_title": "Descargar con GZ Downloader" },
+  "action": { "default_title": "__MSG_download__" },
   "permissions": ["activeTab", "contextMenus"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [{ "matches": ["https://www.youtube.com/*"], "js": ["button.js"] }]

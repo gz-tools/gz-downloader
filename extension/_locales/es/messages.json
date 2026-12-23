@@ -1,0 +1,11 @@
+{
+  "description": {
+    "message": "Manda a GZ Downloader el vídeo, la lista o el canal que estás viendo."
+  },
+  "download": {
+    "message": "Descargar con GZ Downloader"
+  },
+  "button": {
+    "message": "Descargar con GZ"
+  }
+}

@@ -94,7 +94,7 @@ fn follow(f: F, url: String, title: String, items: Vec<Item>, options: Options, 
     if !dir.is_absolute() {
         return Err("Elige una carpeta de destino.".into());
     }
-    let dir = dir.join(engine::safe_folder(&title));
+    let dir = dir.join(engine::safe_folder(&title, options.text("Lista", "Playlist")));
     f.add(url, title, options, dir, items);
     Ok(())
 }
@@ -128,6 +128,17 @@ fn play(app: AppHandle, q: Q, id: u64) -> Result<PathBuf, String> {
     Ok(f)
 }
 
+#[cfg(unix)]
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for f in std::fs::read_dir(from)? {
+        let f = f?.path();
+        let target = to.join(f.file_name().unwrap_or_default());
+        if f.is_dir() { copy_dir(&f, &target)? } else { std::fs::copy(&f, &target).map(|_| ())? }
+    }
+    Ok(())
+}
+
 /// Abre la carpeta de la extensión, para cargarla en el navegador.
 #[tauri::command]
 fn extension_folder(app: AppHandle) -> Result<(), String> {
@@ -137,10 +148,7 @@ fn extension_folder(app: AppHandle) -> Result<(), String> {
     #[cfg(unix)]
     let dir = {
         let to = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("extension");
-        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
-        for f in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
-            std::fs::copy(f.path(), to.join(f.file_name())).map_err(|e| e.to_string())?;
-        }
+        copy_dir(&dir, &to).map_err(|e| e.to_string())?;
         to
     };
     app.opener().open_path(dir.to_string_lossy().trim_start_matches(r"\\?\"), None::<&str>).map_err(|e| e.to_string())
@@ -178,7 +186,7 @@ fn add(q: Q, items: Vec<Item>, options: Options, dir: PathBuf, folder: Option<St
     if !dir.is_absolute() {
         return Err("Elige una carpeta de destino.".into());
     }
-    let dir = folder.map(|f| dir.join(engine::safe_folder(&f))).unwrap_or(dir);
+    let dir = folder.map(|f| dir.join(engine::safe_folder(&f, options.text("Lista", "Playlist")))).unwrap_or(dir);
     q.add(items, options, dir);
     Ok(())
 }

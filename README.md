@@ -27,6 +27,8 @@ En Linux, con `.deb` o `.rpm` la actualización pide la contraseña de administr
 El reproductor integrado usa GStreamer: si un vídeo no se reproduce dentro de la app, instala los plugins
 `good` y `libav` de GStreamer (el AppImage ya los lleva).
 
+**Idiomas:** español e inglés. Usa el del ordenador (inglés si no es español) y se puede cambiar en Ajustes.
+
 **Privacidad:** GZ Downloader no tiene servidor propio. Se conecta al sitio del vídeo, a GitHub para buscar versiones nuevas
 y, solo si activas «Quitar los patrocinios», a SponsorBlock.
 
@@ -36,8 +38,9 @@ y, solo si activas «Quitar los patrocinios», a SponsorBlock.
 - `src-tauri/src/queue.rs`: cola, pausa, reanudación y cancelación.
 - `src-tauri/src/follow.rs`: listas y canales que se siguen.
 - `src-tauri/src/lib.rs`: órdenes que usa la interfaz.
-- `src/`: interfaz en TypeScript, sin framework. Letra Gabarito (licencia OFL).
-- `extension/`: botón «Descargar con GZ» para Chrome, Edge y similares. Instalación en `LEEME.txt`.
+- `src/`: interfaz en TypeScript, sin framework. Letra Gabarito (licencia OFL). Las traducciones están en `i18n.ts`;
+  el motor escribe sus mensajes en español y la interfaz los traduce al mostrarlos.
+- `extension/`: botón «Descargar con GZ» para Chrome, Edge y similares. Instalación en `LEEME.txt` (`README.txt` en inglés).
 - Datos en `%LOCALAPPDATA%\\local.urraca.app` (Windows) o `~/.local/share/local.urraca.app` (Linux):
   `nido.json` (cola y descargas), `siguiendo.json` y `en-curso/`. En Linux también `bin/yt-dlp`, una copia
   del incluido que «Actualizar el motor» puede sustituir, y `extension/`.
