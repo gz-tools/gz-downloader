@@ -18,8 +18,8 @@ const EN = new Map(Object.entries({
   "Has copiado": "You copied",
   "Buscarlo": "Look it up",
   "No": "No",
-  "Un vídeo, una lista o un canal entero. También vale pulsar Ctrl+V en cualquier momento.":
-    "A video, a playlist or a whole channel. You can also press Ctrl+V at any time.",
+  "Un vídeo, una lista o un canal entero.": "A video, a playlist or a whole channel.",
+  "También vale pulsar Ctrl+V en cualquier momento.": "You can also press Ctrl+V at any time.",
   "Opciones de descarga": "Download options",
   "Vídeo": "Video",
   "Solo audio": "Audio only",
@@ -60,15 +60,15 @@ const EN = new Map(Object.entries({
   "Cambiar carpeta de destino": "Change destination folder",
   "Ajustes": "Settings",
   "Idioma": "Language",
-  "En automático, el de tu ordenador.": "Automatic uses your computer's language.",
+  "En automático, el de tu dispositivo.": "Automatic uses your device's language.",
   "Automático": "Automatic",
   "Descargas a la vez": "Simultaneous downloads",
   "Las demás esperan su turno.": "The rest wait their turn.",
   "Avisarme al terminar": "Tell me when it's done",
   "Con una notificación del sistema, si estás en otra cosa.": "With a system notification, if you're doing something else.",
   "Ofrecer los enlaces que copie": "Offer links I copy",
-  "Al volver a la app, mira si lo último copiado es un enlace. No sale de tu ordenador.":
-    "When you return to the app, it checks if the last thing you copied is a link. It never leaves your computer.",
+  "Al volver a la app, mira si lo último copiado es un enlace. No sale de tu dispositivo.":
+    "When you return to the app, it checks if the last thing you copied is a link. It never leaves your device.",
   "Botón para el navegador": "Browser button",
   "Manda a GZ Downloader lo que estés viendo. Abre la carpeta y sigue el archivo LEEME.":
     "Sends what you're watching to GZ Downloader. Open the folder and follow the README file.",
@@ -78,6 +78,11 @@ const EN = new Map(Object.entries({
   "Actualizar motor": "Update engine",
   "Mira ahora si hay una versión nueva de la app.": "Check now for a new version of the app.",
   "Buscar actualizaciones": "Check for updates",
+
+  "Dónde guardar": "Where to save",
+  "Descargas": "Downloads",
+  "Elegir otra carpeta": "Choose another folder",
+  "Dar permiso": "Give permission",
 
   // Etiquetas de cada descarga (queue.rs)
   "máxima": "best",
@@ -114,6 +119,9 @@ const EN = new Map(Object.entries({
   "La descarga ha fallado sin dar detalles.": "The download failed without giving details.",
   "Elige una carpeta de destino.": "Choose a destination folder.",
   "El archivo ya no está ahí.": "The file is no longer there.",
+  "Esa carpeta no está en el móvil. Elige otra.": "That folder isn't on your phone. Choose another one.",
+  "No hay ninguna app para ver carpetas.": "There's no app to view folders.",
+  "No hay ninguna app para abrir este archivo.": "There's no app to open this file.",
   "Espera a que terminen las descargas en curso.": "Wait for the current downloads to finish.",
   "Espera a que terminen las descargas en curso, o páusalas.": "Wait for the current downloads to finish, or pause them.",
   "No se pudo descargar la versión nueva": "Couldn't download the new version",

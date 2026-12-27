@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { getVersion } from "@tauri-apps/api/app";
+import { getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { $, clock, cover, el, seconds, size } from "./dom";
 import { lang, percent, t, tr, trLabel } from "./i18n";
@@ -19,6 +19,8 @@ function notice(text = "") {
   n.textContent = tr(text);
   n.hidden = !text;
 }
+
+const android = /Android/.test(navigator.userAgent);
 
 // ---------- Preferencias ----------
 
@@ -40,6 +42,7 @@ let searching = false;
 async function search(url: string) {
   url = url.trim();
   if (!url) return $("url").focus();
+  if (android) $("url").blur(); // Cierra el teclado, que taparía la ficha.
   $("url").value = url;
   const mine = ++turn;
   notice();
@@ -306,7 +309,7 @@ async function download() {
     $("panel").hidden = true;
     tempted = false;
     $("url").value = "";
-    $("url").focus();
+    if (!android) $("url").focus();
     refresh();
   } catch (e) {
     pickup = null;
@@ -633,7 +636,21 @@ for (const [e, on] of [["pointerenter", true], ["pointerleave", false]] as const
 // ---------- Arranque ----------
 
 function showDir() {
-  $("dir").textContent = prefs.dir ? t(`Guardar en ${prefs.dir}`, `Save to ${prefs.dir}`) : t("Elige una carpeta", "Choose a folder");
+  const dir = prefs.dir && folderName(prefs.dir);
+  $("dir").textContent = dir ? t(`Guardar en ${dir}`, `Save to ${dir}`) : t("Elige una carpeta", "Choose a folder");
+}
+
+/** En el móvil sobra "/storage/emulated/0/", que es el almacenamiento interno. */
+function folderName(dir: string) {
+  if (!android) return dir;
+  const name = dir.replace(/^\/storage\/emulated\/\d+\/?/, "");
+  return name === "Download" ? tr("Descargas") : name || t("Almacenamiento interno", "Internal storage");
+}
+
+function saveTo(dir: string) {
+  save("dir", dir);
+  showDir();
+  $<HTMLDialogElement>("where").close();
 }
 
 async function showVersion() {
@@ -672,9 +689,39 @@ $("max").onchange = () => { save("max", $("max").value); invoke("set_max", { max
 $("lang").value = prefs.lang ?? "";
 // Las descargas siguen en el motor: recargar la página basta para repintarlo todo.
 $("lang").onchange = () => { save("lang", $("lang").value); location.reload(); };
-$("dir").onclick = async () => {
-  const d = await invoke<string | null>("pick_dir");
-  if (d) { save("dir", d); showDir(); }
+async function pickDir() {
+  try {
+    const d = await invoke<string | null>("pick_dir");
+    if (!d) return;
+    if (!android || (await invoke<boolean>("can_write", { dir: d }))) return saveTo(d);
+    wanted = d;
+    $("where-text").textContent = t(
+      `Para guardar en ${folderName(d)}, Android pide que des a la app acceso a todos los archivos. En Descargas y Documentos no hace falta.`,
+      `To save to ${folderName(d)}, Android needs you to give the app access to all files. Downloads and Documents don't need it.`);
+    whereAsks(true);
+  } catch (e) {
+    $<HTMLDialogElement>("where").close();
+    notice(String(e));
+  }
+}
+/** Carpeta elegida que espera el permiso de Android. */
+let wanted = "";
+function whereAsks(on: boolean) {
+  $("where-ask").hidden = !on;
+  $("where-choose").hidden = on;
+}
+// El selector de Android no deja elegir Descargas: se ofrece aparte.
+$("dir").onclick = () => {
+  if (!android) return pickDir();
+  whereAsks(false);
+  $<HTMLDialogElement>("where").showModal();
+};
+$("where-close").onclick = () => $<HTMLDialogElement>("where").close();
+$("where-default").onclick = async () => saveTo(await invoke<string>("default_dir"));
+$("where-pick").onclick = $("where-back").onclick = pickDir;
+$("where-allow").onclick = async () => {
+  await invoke("allow_storage").catch((e) => notice(String(e)));
+  if (await invoke<boolean>("can_write", { dir: wanted })) saveTo(wanted);
 };
 $("engine").onclick = async () => {
   const b = $<HTMLButtonElement>("engine");
@@ -752,6 +799,28 @@ $("check").onclick = async () => {
 $("settings-open").onclick = () => $<HTMLDialogElement>("settings").showModal();
 $("settings-close").onclick = () => $<HTMLDialogElement>("settings").close();
 $("extension").onclick = () => invoke("extension_folder").catch((e) => notice(String(e)));
+if (android) {
+  $("extension").closest<HTMLElement>(".set")!.hidden = true; // Es para el navegador del ordenador.
+  $("tip-keys").hidden = true;
+
+  // El botón Atrás cierra lo que haya abierto. Con nada abierto no se escucha, y Android sale de la app.
+  const back = () => {
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    if (!dialog) $("close").click();
+    else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
+  };
+  let listening: ReturnType<typeof onBackButtonPress> | undefined;
+  const opened = new MutationObserver(() => {
+    const open = !!document.querySelector("dialog[open], #panel:not([hidden])");
+    if (open === !!listening) return;
+    if (open) listening = onBackButtonPress(back);
+    else {
+      listening?.then((l) => l.unregister());
+      listening = undefined;
+    }
+  });
+  for (const e of document.querySelectorAll("dialog, #panel")) opened.observe(e, { attributeFilter: ["open", "hidden"] });
+}
 for (const [id, start] of [["clipboard", false], ["notify", true]] as const) {
   $(id).checked = prefs[id] ?? start;
   $(id).onchange = () => save(id, $(id).checked);
@@ -786,6 +855,7 @@ async function checkUpdate() {
 
 getVersion().then((v) => ($("app-version").textContent = `GZ Downloader ${v}`)).catch(() => {});
 $("app-check").onclick = async () => {
+  if (android) return invoke("install_update").catch((e) => notice(String(e))); // Abre la web de descargas.
   const b = $<HTMLButtonElement>("app-check");
   b.disabled = true;
   b.textContent = t("Buscando…", "Checking…");

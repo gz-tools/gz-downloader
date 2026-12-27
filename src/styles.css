@@ -239,10 +239,32 @@ dialog::backdrop { background: rgb(11 21 18 / 0.7); }
 .set { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; }
 .set span { color: var(--muted); }
 .set b { display: block; color: var(--text); font-size: 17px; }
+#where-choose, #where-ask { display: grid; gap: 10px; margin-top: 16px; }
+#where button { min-height: 48px; }
 #cinema { width: min(1100px, calc(100vw - 48px)); background: #0b1512; color: #eef7f3; color-scheme: dark; }
 #cinema .head { gap: 16px; margin-bottom: 14px; }
 #cinema h2 { font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cinema video { display: block; width: 100%; max-height: calc(100vh - 190px); border-radius: 10px; background: #000; }
+
+/* Móvil: lo justo para que nada se salga por la derecha. */
+@media (max-width: 560px) {
+  .stage { min-width: 0; }
+  header { grid-template-columns: minmax(0, 1fr); }
+  .rest .perch { gap: 14px; }
+  .rest #bird { width: 44vw; }
+  .rest #voice { font-size: 34px; padding-bottom: 28px; }
+  #bird { width: 120px; }
+  #voice { font-size: 26px; padding-bottom: 14px; }
+  #go, .rest #go { min-width: 0; padding-inline: 18px; }
+  #notice { overflow-wrap: anywhere; }
+  .field { flex: 1 1 130px; }
+  .field select { min-width: 0; width: 100%; }
+  .set:has(> button) { flex-direction: column; align-items: stretch; gap: 10px; }
+  .sheet #summary { grid-template-columns: 130px minmax(0, 1fr); }
+  #jobs li { grid-template-columns: 96px minmax(0, 1fr); }
+  #jobs .side { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; }
+  #entries, #tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}
 
 /* ---------- La urraca: la mueve magpie.ts ---------- */
 .magpie { position: fixed; z-index: 30; left: 0; top: 0; width: 502px; height: 361px; overflow: visible; transform-origin: 0 0; pointer-events: none; }

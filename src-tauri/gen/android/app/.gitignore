@@ -1,0 +1,8 @@
+/src/main/**/generated
+/src/main/jniLibs/**/*.so
+/src/main/assets/
+/tauri.build.gradle.kts
+/proguard-tauri.pro
+/tauri.properties
+# yt-dlp incluido en el APK (ver scripts/binarios-android.sh)
+/src/main/res/raw/ytdlp

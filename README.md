@@ -1,6 +1,6 @@
 # GZ Downloader
 
-App de escritorio para Windows y Linux (Rust + Tauri) que descarga vídeo (MP4, MKV) y audio (MP3, M4A, OGG, OPUS)
+App para Windows, Linux y Android (Rust + Tauri) que descarga vídeo (MP4, MKV) y audio (MP3, M4A, OGG, OPUS)
 de vídeos, listas y canales, con yt-dlp y FFmpeg. Antes se llamaba Urraca, y la urraca sigue de mascota.
 Úsala con contenido propio, libre o que tengas permiso para descargar.
 
@@ -14,7 +14,7 @@ de vídeos, listas y canales, con yt-dlp y FFmpeg. Antes se llamaba Urraca, y la
 
 <p align="center"><sub>Vídeo de ejemplo: Big Buck Bunny, © Blender Foundation, CC BY 3.0.</sub></p>
 
-**Descargar:** [última versión](https://github.com/gz-tools/gz-downloader/releases/latest). La app avisa cuando hay una nueva y se actualiza sola.
+**Descargar:** [última versión](https://github.com/gz-tools/gz-downloader/releases/latest). En Windows y Linux, la app avisa cuando hay una nueva y se actualiza sola.
 
 | Sistema | Archivo |
 | --- | --- |
@@ -22,10 +22,14 @@ de vídeos, listas y canales, con yt-dlp y FFmpeg. Antes se llamaba Urraca, y la
 | Ubuntu, Debian, Mint, Pop!_OS… | `.deb` (`sudo apt install ./GZ-Downloader_*.deb`) |
 | Fedora, openSUSE… | `.rpm` (`sudo dnf install ./GZ-Downloader-*.rpm`) |
 | Arch y cualquier otra | `.AppImage` (`chmod +x` y ábrelo) |
+| Android 11 o posterior (arm64) | `GZ-Downloader_X.Y.Z_android.apk` |
 
 En Linux, con `.deb` o `.rpm` la actualización pide la contraseña de administrador; el AppImage se actualiza sin ella.
 El reproductor integrado usa GStreamer: si un vídeo no se reproduce dentro de la app, instala los plugins
 `good` y `libav` de GStreamer (el AppImage ya los lleva).
+
+En Android hay que permitir la instalación de apps desconocidas. No salgas de la app mientras descarga: el sistema
+puede cortarla. Para actualizar, «Buscar actualizaciones» abre la página de descargas; instala el APK nuevo encima.
 
 **Idiomas:** español e inglés. Usa el del ordenador (inglés si no es español) y se puede cambiar en Ajustes.
 
@@ -90,17 +94,36 @@ $env:TEST_URL = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"; cargo test --lib 
 Si el enlazador falla con `LNK1104`, la ruta del proyecto es demasiado larga: muévelo a una más corta
 o define `CARGO_TARGET_DIR`.
 
+## Android
+
+El mismo motor y la misma interfaz, en un APK. Hace falta Android Studio con el SDK y el NDK, las variables
+`JAVA_HOME`, `ANDROID_HOME` y `NDK_HOME`, y `rustup target add aarch64-linux-android x86_64-linux-android`.
+
+```sh
+./scripts/binarios-android.sh   # yt-dlp para el APK (en Windows, con Git Bash)
+npx tauri android build --debug --apk --split-per-abi --target aarch64
+```
+
+- Python, FFmpeg y QuickJS (en lugar de Deno) los saca Gradle de
+  [youtubedl-android](https://github.com/yausername/youtubedl-android): solo los programas, no su código, que es GPL.
+- `MainActivity.kt` descomprime el motor y le dice a Rust dónde está; `engine.rs` lo lanza.
+- `FilesPlugin.kt` hace que cada archivo nuevo salga en Galería, abre carpetas y archivos, y deja elegir
+  destino. Fuera de Descargas y Documentos, Android exige el permiso de acceso a todos los archivos.
+- El icono (`res/drawable/urraca.xml`) es el de `icons/icon.svg`, con el fondo aparte.
+- Falta: seguir descargando en segundo plano, compartir desde otras apps y actualizarse sola.
+
 ## Publicar una versión
 
 1. Sube `version` en `src-tauri/tauri.conf.json`. Conviene poner también el yt-dlp más reciente en
-   `src-tauri/bin/` (y en `scripts/binarios-linux.sh`), porque la actualización sustituye al que tenga
+   `src-tauri/bin/` (y en `scripts/binarios-linux.sh` y `scripts/binarios-android.sh`), porque la actualización sustituye al que tenga
    cada usuario (y actualizar `AVISOS.md`).
 2. Guarda los cambios en git.
 3. `npm run publicar -- "Qué cambia en esta versión"` en Windows y después lo mismo en Linux (o al revés).
-   Cada uno sube sus instaladores y añade su parte a `latest.json`. En Linux salen el AppImage,
+   Cada uno sube sus instaladores y añade su parte a `latest.json`. En Windows sale también el APK. En Linux salen el AppImage,
    el `.deb` y el `.rpm`; mejor compilar en una distribución con glibc antigua (p. ej. Ubuntu 22.04 en un
    contenedor) para que funcionen en todas.
 
 Las actualizaciones se firman con `~/.tauri/urraca.key` (conserva el nombre antiguo, igual que el
 identificador `local.urraca.app`, para que las copias instaladas sigan actualizándose y conserven sus datos). Esa clave no está en el repositorio y no debe estarlo.
 Si se pierde, las copias instaladas no aceptarán más actualizaciones: guarda una copia de seguridad.
+Con el APK pasa lo mismo: se firma con `~/.tauri/gz-android.p12` y su contraseña, en `~/.tauri/gz-android.pass`.

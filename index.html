@@ -15,7 +15,7 @@
           <h1 id="voice" aria-live="polite">¿Qué nos llevamos hoy?</h1>
         </div>
         <form id="search">
-          <input id="url" type="text" inputmode="url" autocomplete="off" spellcheck="false" autofocus
+          <input id="url" type="text" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" autofocus
             aria-label="Enlace del vídeo, lista o canal" placeholder="Pega aquí el enlace" />
           <button id="go">Buscar</button>
         </form>
@@ -25,7 +25,7 @@
           <button type="button" class="quiet" id="copied-no">No</button>
         </div>
         <p id="notice" role="alert" hidden></p>
-        <p id="tip">Un vídeo, una lista o un canal entero. También vale pulsar Ctrl+V en cualquier momento.</p>
+        <p id="tip">Un vídeo, una lista o un canal entero. <span id="tip-keys">También vale pulsar Ctrl+V en cualquier momento.</span></p>
       </div>
     </header>
 
@@ -146,17 +146,30 @@
 
     <dialog id="settings" aria-labelledby="settings-title">
       <div class="head"><h2 id="settings-title">Ajustes</h2><button type="button" class="quiet" id="settings-close">Cerrar</button></div>
-      <label class="set"><span><b>Idioma</b>En automático, el de tu ordenador.</span>
+      <label class="set"><span><b>Idioma</b>En automático, el de tu dispositivo.</span>
         <select id="lang"><option value="">Automático</option><option value="es" lang="es">Español</option><option value="en" lang="en">English</option></select>
       </label>
       <label class="set"><span><b>Descargas a la vez</b>Las demás esperan su turno.</span>
         <select id="max"><option>1</option><option>2</option><option selected>3</option><option>5</option><option>8</option></select>
       </label>
       <label class="set"><span><b>Avisarme al terminar</b>Con una notificación del sistema, si estás en otra cosa.</span><input type="checkbox" id="notify" /></label>
-      <label class="set"><span><b>Ofrecer los enlaces que copie</b>Al volver a la app, mira si lo último copiado es un enlace. No sale de tu ordenador.</span><input type="checkbox" id="clipboard" /></label>
+      <label class="set"><span><b>Ofrecer los enlaces que copie</b>Al volver a la app, mira si lo último copiado es un enlace. No sale de tu dispositivo.</span><input type="checkbox" id="clipboard" /></label>
       <div class="set"><span><b>Botón para el navegador</b>Manda a GZ Downloader lo que estés viendo. Abre la carpeta y sigue el archivo LEEME.</span><button type="button" id="extension">Abrir carpeta</button></div>
       <div class="set"><span><b>Motor de descargas</b>Actualízalo si YouTube deja de funcionar.</span><button type="button" id="engine">Actualizar motor</button></div>
       <div class="set"><span><b id="app-version">GZ Downloader</b>Mira ahora si hay una versión nueva de la app.</span><button type="button" id="app-check">Buscar actualizaciones</button></div>
+    </dialog>
+
+    <dialog id="where" aria-labelledby="where-title">
+      <div class="head"><h2 id="where-title">Dónde guardar</h2><button type="button" class="quiet" id="where-close">Cerrar</button></div>
+      <div id="where-choose">
+        <button type="button" id="where-default">Descargas</button>
+        <button type="button" id="where-pick">Elegir otra carpeta</button>
+      </div>
+      <div id="where-ask" hidden>
+        <p id="where-text"></p>
+        <button type="button" id="where-allow">Dar permiso</button>
+        <button type="button" id="where-back">Elegir otra carpeta</button>
+      </div>
     </dialog>
 
     <dialog id="cinema" aria-labelledby="cinema-title">

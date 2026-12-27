@@ -52,6 +52,47 @@ fn guard(child: &Child) -> std::io::Result<KillHandle> {
     Ok(KillHandle(child.id() as i32))
 }
 
+/// Lo que MainActivity.kt prepara antes de arrancar Rust.
+#[cfg(target_os = "android")]
+pub mod android {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
+    pub fn var(name: &str) -> PathBuf {
+        std::env::var_os(name).unwrap_or_default().into()
+    }
+
+    /// La primera vez hay que descomprimir Python y FFmpeg. Si falla, yt-dlp no arrancará y
+    /// se verá su error; aquí queda en el registro el motivo.
+    pub fn wait_ready() {
+        let ready = var("GZ_READY");
+        for _ in 0..600 {
+            if let Ok(e) = std::fs::read_to_string(&ready) {
+                if !e.is_empty() {
+                    eprintln!("No se pudo preparar el motor: {e}");
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn env(c: &mut Command, bin: &Path) {
+        let engine = var("GZ_ENGINE");
+        let python = engine.join("python/usr");
+        let libs = [python.join("lib"), engine.join("ffmpeg/usr/lib")];
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::split_paths(&path).chain([bin.to_path_buf()]);
+        c.env("LD_LIBRARY_PATH", std::env::join_paths(libs).unwrap_or_default())
+            .env("PATH", std::env::join_paths(path).unwrap_or_default())
+            .env("SSL_CERT_FILE", python.join("etc/tls/cert.pem"))
+            .env("PYTHONHOME", &python)
+            .env("HOME", &python)
+            .env("TMPDIR", var("GZ_CACHE"));
+    }
+}
+
 #[derive(Clone)]
 pub struct Tools {
     /// Programas incluidos con la app (ffmpeg, ffprobe, deno; yt-dlp en Windows).
@@ -217,23 +258,45 @@ impl Tools {
 
     /// El incluido con la app; si no está (p. ej. un paquete de distribución), el del sistema.
     pub fn bundled(&self, name: &str) -> Option<PathBuf> {
-        Some(self.bin.join(format!("{name}{EXE}"))).filter(|p| p.is_file())
+        // En Android los programas van disfrazados de biblioteca: es lo único que deja ejecutar.
+        let file = if cfg!(target_os = "android") { format!("lib{name}.so") } else { format!("{name}{EXE}") };
+        Some(self.bin.join(file)).filter(|p| p.is_file())
     }
 
     pub fn tool(&self, name: &str) -> PathBuf {
         self.bundled(name).unwrap_or_else(|| format!("{name}{EXE}").into())
     }
 
+    /// ffmpeg o ffprobe, listo para añadirle argumentos.
+    fn helper(&self, name: &str) -> Command {
+        #[allow(unused_mut)]
+        let mut c = Command::new(self.tool(name));
+        #[cfg(target_os = "android")]
+        android::env(&mut c, &self.bin);
+        c
+    }
+
     fn command(&self) -> Command {
+        #[cfg(not(target_os = "android"))]
         let mut c = Command::new(&self.engine);
-        let mut deno = OsString::from("deno");
-        if let Some(d) = self.bundled("deno") {
-            deno.push(":");
-            deno.push(d);
+        // En Android yt-dlp es un archivo de Python, no un programa.
+        #[cfg(target_os = "android")]
+        let mut c = {
+            android::wait_ready();
+            let mut c = self.helper("python");
+            c.arg(&self.engine);
+            c
+        };
+        let (name, file) = if cfg!(target_os = "android") { ("quickjs", "qjs") } else { ("deno", "deno") };
+        let mut js = OsString::from(name);
+        if let Some(d) = self.bundled(file) {
+            js.push(":");
+            js.push(d);
         }
-        c.args(["--ignore-config", "--encoding", "utf-8", "--color", "never"]).arg("--js-runtimes").arg(deno);
-        if self.bundled("ffmpeg").is_some() {
-            c.arg("--ffmpeg-location").arg(&self.bin);
+        c.args(["--ignore-config", "--encoding", "utf-8", "--color", "never"]).arg("--js-runtimes").arg(js);
+        if let Some(f) = self.bundled("ffmpeg") {
+            // Con la ruta de libffmpeg.so, yt-dlp deduce sola la de libffprobe.so.
+            c.arg("--ffmpeg-location").arg(if cfg!(target_os = "android") { &f } else { &self.bin });
         }
         quiet(&mut c);
         c
@@ -386,7 +449,7 @@ impl Tools {
             let name = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let (Some((track, title)), Some(ext)) = (name.split_once(' '), f.extension()) else { continue };
             let out = parts.with_file_name("pista").with_extension(ext);
-            let mut c = Command::new(self.tool("ffmpeg"));
+            let mut c = self.helper("ffmpeg");
             c.args(["-v", "error", "-y", "-i"]).arg(&f).args(["-map", "0", "-map", "-0:d?", "-c", "copy"]);
             for (k, v) in [("title", title), ("track", track.trim_start_matches('0')), ("album", album)] {
                 // OGG y OPUS guardan las etiquetas en la pista de audio; el resto, en el archivo.
@@ -408,7 +471,7 @@ impl Tools {
         if !o.is_video() || o.subs.is_empty() {
             return None;
         }
-        let mut c = Command::new(self.tool("ffprobe"));
+        let mut c = self.helper("ffprobe");
         c.args(["-v", "error", "-select_streams", "s", "-show_entries", "stream_tags=language", "-of", "csv=p=0"]);
         let out = quiet(c.arg(file)).output().ok()?;
         let found = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -443,7 +506,7 @@ impl Tools {
             c.process_group(0);
             // Si la app muere de golpe, yt-dlp también. El hilo que lo lanza espera a que
             // termine, así que vive tanto como él (la señal se ata al hilo, no al proceso).
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             // SAFETY: entre fork y exec solo se llama a prctl, que es async-signal-safe.
             unsafe {
                 c.pre_exec(|| {

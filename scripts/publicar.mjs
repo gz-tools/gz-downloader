@@ -1,7 +1,7 @@
 // Publica la versión de src-tauri/tauri.conf.json en GitHub Releases, para el sistema en el que se ejecuta.
 // Uso: npm run publicar -- "Qué cambia en esta versión"
 // Ejecútalo en Windows y en Linux (en cualquier orden): el primero crea la versión y el segundo
-// añade sus archivos y su parte de latest.json.
+// añade sus archivos y su parte de latest.json. El APK de Android se compila en Windows.
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -33,6 +33,36 @@ if (out("git", "status", "--porcelain")) throw new Error("Hay cambios sin guarda
 const key = join(homedir(), ".tauri", "urraca.key");
 if (!existsSync(key)) throw new Error(`Falta la clave de firma: ${key}`);
 
+// ---------- APK de Android (desde Windows, con Android Studio instalado) ----------
+
+const apk = process.platform === "win32" && {
+  key: join(homedir(), ".tauri", "gz-android.p12"),
+  // La contraseña, en un archivo junto a la clave: así no pasa por la línea de órdenes.
+  pass: join(homedir(), ".tauri", "gz-android.pass"),
+  java: process.env.JAVA_HOME ?? "C:\\Program Files\\Android\\Android Studio\\jbr",
+  sdk: process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA, "Android", "Sdk"),
+};
+if (apk) {
+  for (const f of [apk.key, apk.pass]) if (!existsSync(f)) throw new Error(`Falta la clave de firma de Android: ${f}`);
+  if (!existsSync("src-tauri/gen/android/app/src/main/res/raw/ytdlp")) {
+    throw new Error("Falta yt-dlp para Android: ./scripts/binarios-android.sh");
+  }
+}
+/** La carpeta con el número de versión más alto. */
+const newest = (dir) => join(dir, readdirSync(dir).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1));
+
+function buildApk() {
+  const built = "src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk";
+  rmSync(built, { force: true });
+  const env = { ...process.env, JAVA_HOME: apk.java, ANDROID_HOME: apk.sdk, NDK_HOME: process.env.NDK_HOME ?? newest(join(apk.sdk, "ndk")) };
+  const r = spawnSync("npx tauri android build --apk --split-per-abi --target aarch64", { shell: true, stdio: "inherit", env });
+  if (r.status !== 0 || !existsSync(built)) throw new Error("La compilación para Android ha fallado.");
+  const signed = join("instalador", `GZ-Downloader_${version}_android.apk`);
+  execFileSync(join(apk.java, "bin", "java"), ["-jar", join(newest(join(apk.sdk, "build-tools")), "lib", "apksigner.jar"),
+    "sign", "--ks", apk.key, "--ks-pass", `file:${apk.pass}`, "--v4-signing-enabled", "false", "--out", signed, built], { stdio: "inherit" });
+  return signed;
+}
+
 rmSync("instalador", { recursive: true, force: true });
 mkdirSync("instalador");
 const exists = spawnSync("gh", ["release", "view", tag, "--repo", REPO]).status === 0;
@@ -53,7 +83,7 @@ const build = spawnSync("npx tauri build", {
 });
 if (build.status !== 0) throw new Error("La compilación ha fallado.");
 
-const assets = [];
+const assets = apk ? [buildApk()] : [];
 for (const [dir, ext, keys] of PLATFORMS) {
   const found = readdirSync(join(bundle, dir)).find((f) => f.endsWith(ext) && f.includes(version));
   if (!found) throw new Error(`No se ha generado el ${ext} en ${join(bundle, dir)}.`);
@@ -73,7 +103,7 @@ execFileSync("git", ["push", "origin", "HEAD"], { stdio: "inherit" });
 if (exists) {
   execFileSync("gh", ["release", "upload", tag, ...assets, "instalador/latest.json", "--clobber", "--repo", REPO], { stdio: "inherit" });
 } else {
-  const body = `${notes}\n\nIncluye FFmpeg, yt-dlp y Deno. Licencias y código fuente: https://github.com/${REPO}/blob/${tag}/AVISOS.md`;
+  const body = `${notes}\n\nIncluye FFmpeg, yt-dlp y Deno (en Android, Python y QuickJS). Licencias y código fuente: https://github.com/${REPO}/blob/${tag}/AVISOS.md`;
   execFileSync("gh", ["release", "create", tag, ...assets, "instalador/latest.json", "--repo", REPO,
     "--target", out("git", "rev-parse", "HEAD"), "--title", `GZ Downloader ${version}`, "--notes", body], { stdio: "inherit" });
 }

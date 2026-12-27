@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "bin/*": null,
+      "bin/ffmpeg-LICENSE.txt": "bin/ffmpeg-LICENSE.txt",
+      "../extension/": null
+    },
+    "android": {
+      "minSdkVersion": 30
+    }
+  }
+}

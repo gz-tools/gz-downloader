@@ -5,16 +5,21 @@ mod queue;
 use engine::{Item, Options, Probe, Tools};
 use follow::{FollowView, Follows};
 use queue::{Queue, View};
+#[cfg(target_os = "android")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
+#[cfg(desktop)]
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_deep_link::DeepLinkExt;
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
+#[cfg(desktop)]
 use tauri_plugin_updater::UpdaterExt;
 
 type Q<'a> = State<'a, Arc<Queue>>;
@@ -33,6 +38,7 @@ fn link_from(deep: &url::Url) -> Option<String> {
 
 fn focus(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
@@ -68,7 +74,12 @@ fn notify(app: AppHandle, title: String, body: String) {
     }
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn taskbar() {}
+
 /// Progreso en el icono de la barra de tareas.
+#[cfg(desktop)]
 #[tauri::command]
 fn taskbar(app: AppHandle, state: String, progress: u64) {
     let status = match state.as_str() {
@@ -216,19 +227,51 @@ fn set_max(q: Q, max: usize) {
     q.set_max(max)
 }
 
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn reveal(files: State<'_, Files>, q: Q<'_>, id: u64) -> Result<(), String> {
+    let f = q.file(id).filter(|f| f.exists()).ok_or("El archivo ya no está ahí.")?;
+    // Los capítulos van en su propia carpeta: se abre esa.
+    let dir = if f.is_dir() { &f } else { f.parent().unwrap_or(&f) };
+    files.call("openFolder", dir).await
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn open(files: State<'_, Files>, q: Q<'_>, id: u64) -> Result<(), String> {
+    let f = q.file(id).filter(|f| f.exists()).ok_or("El archivo ya no está ahí.")?;
+    files.call(if f.is_dir() { "openFolder" } else { "openFile" }, &f).await
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn reveal(app: AppHandle, q: Q, id: u64) -> Result<(), String> {
     let f = q.file(id).filter(|f| f.exists()).ok_or("El archivo ya no está ahí.")?;
     app.opener().reveal_item_in_dir(f).map_err(|e| e.to_string())
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn open(app: AppHandle, q: Q, id: u64) -> Result<(), String> {
     let f = q.file(id).filter(|f| f.exists()).ok_or("El archivo ya no está ahí.")?;
     app.opener().open_path(f.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// En Android la app aún no se actualiza sola: se descarga de la web.
+#[cfg(mobile)]
+#[tauri::command]
+fn check_update() -> Option<String> {
+    None
+}
+#[cfg(mobile)]
+#[tauri::command]
+fn install_update(app: AppHandle) -> Result<(), String> {
+    let url = "https://github.com/gz-tools/gz-downloader/releases/latest";
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 /// Versión nueva publicada en GitHub, si la hay.
+#[cfg(desktop)]
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
@@ -237,6 +280,7 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
 
 /// Descarga la versión nueva, comprueba su firma y la instala. Windows cierra y reabre la app;
 /// en Linux se sustituye el AppImage y la app se reinicia sola.
+#[cfg(desktop)]
 #[tauri::command]
 async fn install_update(app: AppHandle, q: Q<'_>) -> Result<(), String> {
     const BUSY: &str = "Espera a que terminen las descargas en curso, o páusalas.";
@@ -287,7 +331,7 @@ fn tint_title_bar(app: &tauri::App) {
 /// En Linux la app vive en una carpeta de solo lectura (o dentro del AppImage), así que
 /// yt-dlp se copia a la de datos para que «Actualizar el motor» pueda sustituirlo.
 /// Cada versión de la app vuelve a poner el suyo, igual que el instalador de Windows.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn writable_engine(tools: &mut Tools, data: &std::path::Path, version: &str) {
     use std::os::unix::fs::PermissionsExt;
     let Some(src) = tools.bundled("yt-dlp") else { return }; // Se usa el del sistema.
@@ -309,30 +353,113 @@ fn writable_engine(tools: &mut Tools, data: &std::path::Path, version: &str) {
     tools.engine = dst;
 }
 
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 fn default_dir(app: AppHandle) -> Option<PathBuf> {
     app.path().download_dir().ok()
 }
 
+/// La que da Tauri en Android es privada de la app, no la de Descargas.
+#[cfg(target_os = "android")]
+#[tauri::command]
+fn default_dir() -> PathBuf {
+    engine::android::var("GZ_DOWNLOADS")
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn pick_dir(files: State<'_, Files>) -> Result<Option<PathBuf>, String> {
+    Ok(files.call::<Reply<PathBuf>>("pickFolder", Path::new("")).await?.value)
+}
+
+/// Android solo deja escribir cualquier archivo en Descargas y Documentos, salvo con permiso.
+#[tauri::command]
+fn can_write(dir: PathBuf) -> bool {
+    let test = dir.join("gz-prueba.tmp");
+    let ok = std::fs::write(&test, "").is_ok();
+    let _ = std::fs::remove_file(test);
+    ok
+}
+
+/// Lleva a los ajustes de Android para dar ese permiso. Devuelve si se ha dado.
+#[cfg(target_os = "android")]
+#[tauri::command]
+async fn allow_storage(files: State<'_, Files>) -> Result<bool, String> {
+    Ok(files.call::<Reply<bool>>("allowStorage", Path::new("")).await?.value.unwrap_or(false))
+}
+#[cfg(desktop)]
+#[tauri::command]
+fn allow_storage() -> bool {
+    true // En el ordenador no hay nada que pedir.
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 async fn pick_dir(app: AppHandle) -> Option<PathBuf> {
     spawn_blocking(move || app.dialog().file().blocking_pick_folder()).await.ok()??.into_path().ok()
 }
 
+/// FilesPlugin.kt: lo que en Android no se puede hacer solo con rutas.
+#[cfg(target_os = "android")]
+struct Files(tauri::plugin::PluginHandle<tauri::Wry>);
+
+#[cfg(target_os = "android")]
+impl Files {
+    fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+        tauri::plugin::Builder::new("files")
+            .setup(|app, api| {
+                app.manage(Files(api.register_android_plugin("local.urraca.app", "FilesPlugin")?));
+                Ok(())
+            })
+            .build()
+    }
+
+    async fn call<T: serde::de::DeserializeOwned>(&self, command: &str, path: &Path) -> Result<T, String> {
+        use tauri::plugin::mobile::PluginInvokeError::InvokeRejected;
+        self.0.run_mobile_plugin_async(command, serde_json::json!({ "path": path })).await.map_err(|e| match e {
+            InvokeRejected(r) => r.message.unwrap_or_default(),
+            e => e.to_string(),
+        })
+    }
+
+    /// Hace que lo descargado aparezca en Galería y en la app de música. Sin esperar: la cola
+    /// avisa con su cerrojo echado.
+    fn scan(app: &AppHandle, file: PathBuf) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = app.state::<Files>().call::<()>("scan", &file).await {
+                eprintln!("No se pudo añadir a la galería: {e}");
+            }
+        });
+    }
+}
+
+/// Respuesta de FilesPlugin.kt.
+#[cfg(target_os = "android")]
+#[derive(serde::Deserialize)]
+struct Reply<T> {
+    value: Option<T>,
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         // Debe ir el primero: una segunda copia solo trae la ventana al frente.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             focus(app);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(Files::plugin());
+    builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(Inbox::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let res = app.path().resource_dir()?;
             // ffmpeg y yt-dlp no siempre aceptan el prefijo \\?\ de Windows.
@@ -343,11 +470,20 @@ pub fn run() {
             tint_title_bar(app);
             #[allow(unused_mut)]
             let mut tools = Tools::new(res.join("bin"));
-            #[cfg(unix)]
+            #[cfg(target_os = "android")]
+            {
+                tools.bin = engine::android::var("GZ_BIN");
+                tools.engine = engine::android::var("GZ_ENGINE").join("yt-dlp");
+            }
+            #[cfg(all(unix, not(target_os = "android")))]
             writable_engine(&mut tools, &data, &app.package_info().version.to_string());
             let handle = app.handle().clone();
             let queue = Queue::new(tools.clone(), data.join("en-curso"), data.join("nido.json"), move |v| {
                 let _ = handle.emit("job", v);
+                #[cfg(target_os = "android")]
+                if let (queue::Status::Done, Some(f)) = (v.status, &v.file) {
+                    Files::scan(&handle, f.clone());
+                }
             });
             app.manage(queue.clone());
 
@@ -381,7 +517,7 @@ pub fn run() {
             probe, engine_version, update_engine, add, jobs, pause, resume, remove, clear_done, set_max, reveal, open, check_update, install_update, take_link,
             clipboard_link, notify, taskbar, follows, follow, unfollow, follow_auto, follow_fetch, follow_check, play,
             extension_folder,
-            default_dir, pick_dir
+            default_dir, pick_dir, can_write, allow_storage
         ])
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar la aplicación")
